@@ -80,7 +80,9 @@ export function modelLabel(
     all.filter((entry) => entry.id === ref.id).map((entry) => entry.provider),
   );
   if (providers.size <= 1) return name;
-  return name === ref.id ? `${ref.provider}/${ref.id}` : `${name} (${ref.provider})`;
+  return name === ref.id
+    ? `${ref.provider}/${ref.id}`
+    : `${name} (${ref.provider})`;
 }
 
 export type StatusInput =

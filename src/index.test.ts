@@ -204,9 +204,7 @@ test("Standard runs one author across tools and retry without evidence or review
   );
   assert.equal(settled?.continue, false);
   assert.equal(executions, 0);
-  assert.ok(
-    statuses.some((s) => s?.includes("Completed with gpt-5.6-sol")),
-  );
+  assert.ok(statuses.some((s) => s?.includes("Completed with gpt-5.6-sol")));
 });
 
 test("soft task cost skips review without interrupting author; review timeout keeps draft", async (t) => {

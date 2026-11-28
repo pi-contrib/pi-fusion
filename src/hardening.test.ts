@@ -325,9 +325,7 @@ test("visible review UX registers custom card renderer, deduplicates toasts, upd
   // First review discloses reviewer model once, and skips duplicate info toast when revision card renders.
   assert.equal(notices.length, 1);
   assert.match(notices[0]?.message ?? "", /Review will share.*gpt-5\.6-sol/);
-  assert.ok(
-    workingMessages.includes("Reviewing draft with gpt-5.6-sol"),
-  );
+  assert.ok(workingMessages.includes("Reviewing draft with gpt-5.6-sol"));
   assert.equal(workingMessages.at(-1), "Revising with gpt-5.6-sol");
   // Above-editor widget stays hidden while streaming so only Pi's working border shows.
   assert.equal(bars.at(-1), undefined);

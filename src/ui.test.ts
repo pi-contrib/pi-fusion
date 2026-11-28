@@ -33,7 +33,6 @@ const renderOptions = (expanded: boolean): MessageRenderOptions => ({
 test("renderStatus produces plain-English themed lines without redundant enum jargon", () => {
   const completed = renderStatus(undefined, {
     kind: "completed",
-    effort: "standard",
     model: "gpt-5.6-luna",
   });
   assert.equal(completed, "✓ Completed with gpt-5.6-luna");
@@ -41,17 +40,15 @@ test("renderStatus produces plain-English themed lines without redundant enum ja
 
   const ready = renderStatus(undefined, {
     kind: "ready",
-    effort: "high",
     queued: "critique",
   });
   assert.equal(ready, "◆ Next task: Critique");
 
-  const idle = renderStatus(undefined, { kind: "ready", effort: "standard" });
+  const idle = renderStatus(undefined, { kind: "ready" });
   assert.equal(idle, "◆ Fusion");
 
   const reviewing = renderStatus(undefined, {
     kind: "reviewing",
-    effort: "high",
     workflow: "critique",
     target: "2 critics",
   });
@@ -95,7 +92,7 @@ test("modelLabel uses short ID unless distinct providers share an ID", () => {
 
 test("modelLabel prefers registry display names and falls back to the ID", () => {
   const registry = {
-    find: (provider: string, id: string) =>
+    find: (_provider: string, id: string) =>
       id === "gpt-5.6-luna" ? { name: "GPT-5.6 Luna" } : undefined,
   };
   assert.equal(
@@ -122,24 +119,20 @@ test("modelLabel prefers registry display names and falls back to the ID", () =>
 
 test("workingLabel returns natural stage labels", () => {
   assert.equal(workingLabel({ kind: "routing" }), "Choosing workflow");
-  assert.equal(
-    workingLabel({ kind: "routing", effort: "high" }),
-    "Choosing workflow",
-  );
+  assert.equal(workingLabel({ kind: "routing" }), "Choosing workflow");
   assert.equal(
     workingLabel({
       kind: "drafting",
       model: "gpt-5.6-luna",
-      effort: "standard",
     }),
     "Drafting with gpt-5.6-luna",
   );
   assert.equal(
-    workingLabel({ kind: "reviewing", target: "2 critics", effort: "high" }),
+    workingLabel({ kind: "reviewing", target: "2 critics" }),
     "Reviewing draft with 2 critics",
   );
   assert.equal(
-    workingLabel({ kind: "revising", model: "gpt-5.6-sol", effort: "high" }),
+    workingLabel({ kind: "revising", model: "gpt-5.6-sol" }),
     "Revising with gpt-5.6-sol",
   );
 });
