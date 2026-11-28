@@ -8,13 +8,7 @@ import type {
   ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import type {
-  Config,
-  FusionEffort,
-  Ref,
-  ReviseDetails,
-  Workflow,
-} from "./types.ts";
+import type { Config, Ref, ReviseDetails } from "./types.ts";
 
 export type ThemeLike = {
   fg(color: ThemeColor, text: string): string;
@@ -30,26 +24,6 @@ const plainTheme: ThemeLike = {
 
 function resolveTheme(ui?: { theme?: ThemeLike }): ThemeLike {
   return ui?.theme && typeof ui.theme.fg === "function" ? ui.theme : plainTheme;
-}
-
-const EFFORT_NAMES: Record<FusionEffort, string> = {
-  standard: "Standard",
-  high: "High",
-  max: "Max",
-};
-
-const WORKFLOW_NAMES: Record<Workflow, string> = {
-  single: "Single",
-  cascade: "Cascade",
-  critique: "Critique",
-};
-
-export function shortEffort(effort: FusionEffort): string {
-  return EFFORT_NAMES[effort];
-}
-
-export function workflowName(workflow: Workflow): string {
-  return WORKFLOW_NAMES[workflow];
 }
 
 /** Prefer concise model IDs; qualify with provider only when distinct providers share an ID. */
@@ -86,7 +60,7 @@ export function modelLabel(
 }
 
 export type StatusInput =
-  | { kind: "ready"; queued?: Workflow }
+  | { kind: "ready" }
   | { kind: "drafting"; model: string }
   | {
       kind: "reviewing";
@@ -108,9 +82,7 @@ export function renderStatus(
   const sep = t.fg("dim", " · ");
   switch (input.kind) {
     case "ready":
-      return input.queued
-        ? `${t.fg("accent", "◆")} ${t.fg("dim", "Next task:")} ${t.fg("text", workflowName(input.queued))}`
-        : `${t.fg("dim", "◆")} ${t.fg("muted", "Fusion")}`;
+      return `${t.fg("dim", "◆")} ${t.fg("muted", "Fusion")}`;
     case "drafting":
       return `${t.fg("accent", "●")} ${t.fg("dim", "Drafting with")} ${t.fg("text", input.model)}`;
     case "reviewing":
@@ -299,42 +271,4 @@ export function renderReviseCard(
       ];
     },
   };
-}
-
-export function formatConfigSummary(input: {
-  path: string;
-  config: Config;
-  effort: FusionEffort;
-  allowedWorkflows: Workflow[];
-  queued?: Workflow;
-  availableModels: ReadonlySet<string>;
-  routerAvailable: boolean;
-}): string {
-  const mark = (ok: boolean) => (ok ? "✓" : "✗");
-  const fmtRef = (ref: Ref) => {
-    const key = `${ref.provider}/${ref.id}`;
-    return `${mark(input.availableModels.has(key))} ${key}`;
-  };
-  const routerKey = `${input.config.router.provider}/${input.config.router.id}`;
-  const budgetParts: string[] = [];
-  if (input.config.budget?.maxReviewerCalls !== undefined)
-    budgetParts.push(`max reviewers: ${input.config.budget.maxReviewerCalls}`);
-  if (input.config.budget?.maxTaskCostUsd !== undefined)
-    budgetParts.push(
-      `soft cost cap: $${input.config.budget.maxTaskCostUsd.toFixed(2)}`,
-    );
-  if (input.config.budget?.maxReviewMs !== undefined)
-    budgetParts.push(`review timeout: ${input.config.budget.maxReviewMs}ms`);
-  return [
-    `Fusion status (${shortEffort(input.effort)})`,
-    `Config: ${input.path}`,
-    `Allowed workflows: ${input.allowedWorkflows.map(workflowName).join(", ")}`,
-    `Next task: ${input.queued ? `${workflowName(input.queued)} (override)` : "Auto (adaptive)"}`,
-    `Router: ${mark(input.routerAvailable)} ${routerKey}`,
-    `Fast author: ${fmtRef(input.config.fast)}`,
-    `Strong author: ${fmtRef(input.config.strong)}`,
-    `Judge: ${fmtRef(input.config.judge)}`,
-    `Critics: ${input.config.critics.map(fmtRef).join(", ")}`,
-    ...(budgetParts.length ? [`Budgets: ${budgetParts.join(" · ")}`] : []),
-  ].join("\n");
 }

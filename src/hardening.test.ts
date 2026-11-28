@@ -165,7 +165,6 @@ test("session_start and model_select validate configured models, clear status on
   const notices: Array<{ message: string; type?: string }> = [];
   const bars: Array<string | undefined> = [];
   const workingMessages: Array<string | undefined> = [];
-  let selectOptions: string[] = [];
   const ctx = {
     cwd: process.cwd(),
     mode: "tui",
@@ -182,10 +181,6 @@ test("session_start and model_select validate configured models, clear status on
       },
       setWorkingMessage: (msg?: string) => {
         workingMessages.push(msg);
-      },
-      select: async (_title: string, options: string[]) => {
-        selectOptions = options;
-        return options.find((o) => o.startsWith("Critique"));
       },
       notify: (message: string, type?: string) => {
         notices.push({ message, type });
@@ -205,25 +200,11 @@ test("session_start and model_select validate configured models, clear status on
   assert.equal(notices.at(-1)?.type, "warning");
   assert.match(
     notices.at(-1)?.message ?? "",
-    /unavailable models.*typesafe\/jev-latest.*openai-codex\/gpt-5\.6-sol/,
+    /Fusion config .*fusion\.json references unavailable models.*typesafe\/jev-latest.*openai-codex\/gpt-5\.6-sol/,
   );
   assert.match(bars.at(-1) ?? "", /◆ Fusion/);
 
-  // Bare /fusion opens interactive selector and queues the chosen workflow.
-  await ext.command("", ctx);
-  assert.ok(selectOptions.some((o) => o.startsWith("Auto (adaptive)")));
-  assert.ok(selectOptions.some((o) => o.startsWith("Critique")));
-  assert.match(bars.at(-1) ?? "", /◆ Next task: Critique/);
-
-  // /fusion status reports config path, allowed workflows, and model availability.
-  await ext.command("status", ctx);
-  assert.match(notices.at(-1)?.message ?? "", /Fusion status \(High\)/);
-  assert.match(
-    notices.at(-1)?.message ?? "",
-    /Next task: Critique \(override\)/,
-  );
-
-  // Switching thinking level to low warns immediately about incompatible queued override.
+  // Switching thinking level keeps the idle bar.
   await ext.handlers.thinking_level_select?.(
     {
       type: "thinking_level_select",
@@ -232,11 +213,7 @@ test("session_start and model_select validate configured models, clear status on
     } as ThinkingLevelSelectEvent,
     ctx,
   );
-  assert.equal(notices.at(-1)?.type, "warning");
-  assert.match(
-    notices.at(-1)?.message ?? "",
-    /incompatible with Fusion Standard/,
-  );
+  assert.match(bars.at(-1) ?? "", /◆ Fusion/);
 
   // Switching away from fusion-auto clears the above-editor widget and working message.
   await ext.handlers.model_select?.(

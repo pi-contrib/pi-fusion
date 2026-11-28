@@ -7,7 +7,6 @@ import type {
   ExecOptions,
   ExecResult,
   ExtensionAPI,
-  ExtensionCommandContext,
   ExtensionContext,
   ExtensionVirtualModel,
   MessageRenderer,
@@ -15,7 +14,6 @@ import type {
   ModelRouteReason,
   ModelRouteRequest,
   ModelSelectEvent,
-  RegisteredCommand,
   SessionEntry,
   SessionStartEvent,
   ThinkingLevelSelectEvent,
@@ -248,18 +246,9 @@ export function mountExtension(
   const handlers: MountedHandlers = {};
   const renderers = new Map<string, MessageRenderer>();
   let definition: ExtensionVirtualModel<State> | undefined;
-  let command: Omit<RegisteredCommand, "name" | "sourceInfo"> | undefined;
-  let commandName: string | undefined;
   const pi = {
     registerVirtualModel(d: ExtensionVirtualModel<State>) {
       definition = d;
-    },
-    registerCommand(
-      name: string,
-      opts: Omit<RegisteredCommand, "name" | "sourceInfo">,
-    ) {
-      commandName = name;
-      command = opts;
     },
     registerMessageRenderer(customType: string, renderer: MessageRenderer) {
       renderers.set(customType, renderer);
@@ -284,9 +273,8 @@ export function mountExtension(
   };
   extension(pi as unknown as ExtensionAPI);
   const registeredModel = definition;
-  const registeredCommand = command;
-  if (!registeredModel || !registeredCommand)
-    throw new Error("Extension failed to register virtual model or command");
+  if (!registeredModel)
+    throw new Error("Extension failed to register virtual model");
   return {
     pi: pi as unknown as ExtensionAPI,
     definition: registeredModel,
@@ -294,10 +282,6 @@ export function mountExtension(
       req: ModelRouteRequest<State>,
       ctx: ExtensionContext,
     ): Promise<ModelRoute<State>> => registeredModel.route(req, ctx),
-    commandName,
-    command: (args: string, ctx: ExtensionContext) =>
-      registeredCommand.handler(args, ctx as ExtensionCommandContext),
-    completions: registeredCommand.getArgumentCompletions,
     renderers,
     handlers,
     entries,

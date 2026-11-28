@@ -4,7 +4,7 @@ import type {
   ModelRouteRequest,
 } from "@earendil-works/pi-coding-agent";
 import { bounded, chat, logFailure, parseJson, text } from "./model.ts";
-import { routePrompt, tierPrompt } from "./prompts.ts";
+import { routePrompt } from "./prompts.ts";
 import {
   type Config,
   type FusionEffort,
@@ -39,15 +39,6 @@ export function routeExplanation(
 
 export function fusionEffort(level: string): FusionEffort {
   return level === "xhigh" ? "max" : level === "high" ? "high" : "standard";
-}
-
-const effortLabels: Record<FusionEffort, string> = {
-  standard: "Fusion Standard",
-  high: "Fusion High",
-  max: "Fusion Max",
-};
-export function effortLabel(effort: FusionEffort): string {
-  return effortLabels[effort];
 }
 
 export function routeOptions(
@@ -96,17 +87,14 @@ type ClassifyOptions = {
   signal: AbortSignal;
   recordCost: (cost: number) => void;
   recordSignal: (signal: unknown) => void;
-  forced?: Workflow;
 };
 
 /** Ask a Pi classifier model (supplied by provider extensions) for a route. */
 async function classify(o: ClassifyOptions): Promise<Route> {
-  const { ctx, router, effort, forced } = o;
-  const options = routeOptions(effort, o.reviewerLimit);
-  const { tiers } = options;
-  const workflows = forced ? [forced] : options.workflows;
+  const { ctx, router, effort } = o;
+  const { workflows, tiers } = routeOptions(effort, o.reviewerLimit);
   const questions = {
-    ...(!forced && workflows.length > 1
+    ...(workflows.length > 1
       ? {
           workflow: {
             type: "choice" as const,
@@ -124,26 +112,22 @@ async function classify(o: ClassifyOptions): Promise<Route> {
           },
         }
       : {}),
-    ...(!forced
-      ? {
-          signal: {
-            type: "choice" as const,
-            instructions:
-              "Select one short task signal from the shared route rubric. Use straightforward or complex for Single, fast-draft for Cascade, review-risk for Critique.",
-            criteria: {
-              straightforward: "Clear bounded task",
-              complex: "Clear task requiring a stronger author",
-              "fast-draft": "Fast draft with an escalation gate",
-              "review-risk": "Ambiguous, high-risk or cross-cutting task",
-            },
-          },
-        }
-      : {}),
+    signal: {
+      type: "choice" as const,
+      instructions:
+        "Select one short task signal from the shared route rubric. Use straightforward or complex for Single, fast-draft for Cascade, review-risk for Critique.",
+      criteria: {
+        straightforward: "Clear bounded task",
+        complex: "Clear task requiring a stronger author",
+        "fast-draft": "Fast draft with an escalation gate",
+        "review-risk": "Ambiguous, high-risk or cross-cutting task",
+      },
+    },
     ...(tiers.length > 1
       ? {
           tier: {
             type: "choice" as const,
-            instructions: forced ? tierPrompt : routePrompt,
+            instructions: routePrompt,
             criteria: { fast: "Efficient author", strong: "Stronger author" },
           },
         }
@@ -169,13 +153,6 @@ async function classify(o: ClassifyOptions): Promise<Route> {
   o.recordCost(result.usage?.cost.total ?? 0);
   if (result.stopReason !== "stop")
     throw new Error(result.errorMessage ?? "Classifier failed");
-  if (
-    forced &&
-    result.answers.workflow &&
-    (result.answers.workflow.type !== "choice" ||
-      result.answers.workflow.choice !== forced)
-  )
-    throw new Error("Router contradicted workflow override");
   const route = validateRoute(
     {
       workflow:
@@ -219,31 +196,12 @@ export async function choose(
   config: Config,
   request: ModelRouteRequest<State>,
   task: Message,
-  forced?: Workflow,
 ): Promise<State> {
   const original = describeTask(task);
   const effort = fusionEffort(request.thinkingLevel);
   const reviewerCap = config.budget?.maxReviewerCalls ?? Infinity;
   const reviewerLimit = Math.min(config.critics.length, reviewerCap);
   const allowed = routeOptions(effort, workflowLimit(config));
-  if (forced && !allowed.workflows.includes(forced))
-    throw new Error(
-      `${effortLabel(effort)} cannot use ${forced} with the current reviewer cap`,
-    );
-  if (forced && (forced === "cascade" || effort === "max"))
-    return {
-      task: task.timestamp,
-      request: original,
-      effort,
-      workflow: forced,
-      tier: forced === "cascade" ? "fast" : "strong",
-      author: config[forced === "cascade" ? "fast" : "strong"],
-      reviewerLimit,
-      routingCostUsd: 0,
-      routeReason: `override: ${forced}`,
-      override: forced,
-      phase: "draft",
-    };
   let routingCostUsd = 0;
   const recordCost = (cost: number) => {
     if (Number.isFinite(cost) && cost > 0) routingCostUsd += cost;
@@ -275,27 +233,19 @@ export async function choose(
             signal,
             recordCost,
             recordSignal,
-            forced,
           });
         const answer = parseJson(
           await chat(
             ctx,
             config.router,
-            `${forced ? tierPrompt : routePrompt}\nTask: ${original}\nFusion effort: ${effort}\nAllowed workflows: ${forced ?? allowed.workflows.join(", ")}\nAllowed initial tiers: ${allowed.tiers.join(", ")} (Cascade always starts fast).\n${forced ? `Workflow is fixed to ${forced}; choose tier only. Return JSON only: {"tier":"fast|strong"}.` : `Return JSON only with workflow${allowed.tiers.length > 1 ? ", tier" : ""}, and signal (straightforward|complex|fast-draft|review-risk).`}`,
+            `${routePrompt}\nTask: ${original}\nFusion effort: ${effort}\nAllowed workflows: ${allowed.workflows.join(", ")}\nAllowed initial tiers: ${allowed.tiers.join(", ")} (Cascade always starts fast).\nReturn JSON only with workflow${allowed.tiers.length > 1 ? ", tier" : ""}, and signal (straightforward|complex|fast-draft|review-risk).`,
             signal,
             recordCost,
           ),
         );
-        if (
-          forced &&
-          answer.workflow !== undefined &&
-          answer.workflow !== forced
-        )
-          throw new Error("Router contradicted workflow override");
         const route = validateRoute(
           {
             workflow:
-              forced ??
               answer.workflow ??
               (allowed.workflows.length === 1
                 ? allowed.workflows[0]
@@ -307,7 +257,7 @@ export async function choose(
           effort,
           workflowLimit(config),
         );
-        if (!forced) recordSignal(answer.signal);
+        recordSignal(answer.signal);
         return route;
       },
       request.signal,
@@ -324,10 +274,7 @@ export async function choose(
       `Router unavailable (${reason}) — continuing with ${authorLabel}.`,
       "warning",
     );
-    choice = {
-      workflow: forced ?? "single",
-      tier,
-    };
+    choice = { workflow: "single", tier };
   }
   const costLimitReached =
     choice.workflow !== "single" &&
@@ -345,18 +292,11 @@ export async function choose(
     ...choice,
     reviewerLimit,
     routingCostUsd,
-    routeReason: forced
-      ? costLimitReached
-        ? `override: ${forced} (review skipped: task cost limit)`
-        : fallback
-          ? `override: ${forced} (tier routing unavailable; default author)`
-          : `override: ${forced}`
-      : costLimitReached
-        ? "task cost limit"
-        : fallback
-          ? "routing unavailable"
-          : routeExplanation(signalChoice, choice.workflow, choice.tier),
-    override: forced,
+    routeReason: costLimitReached
+      ? "task cost limit"
+      : fallback
+        ? "routing unavailable"
+        : routeExplanation(signalChoice, choice.workflow, choice.tier),
     budgetNote: costLimitReached
       ? "Router cost reached task soft limit; review disabled"
       : allowed.workflows.length < routeOptions(effort).workflows.length

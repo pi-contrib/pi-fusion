@@ -9,13 +9,9 @@ import {
   bounded,
   type Config,
   choose,
-  effortLabel,
   FUSION_MODEL_ID,
   FUSION_MODEL_NAME,
   FUSION_PROVIDER,
-  formatConfigSummary,
-  fusionEffort,
-  isWorkflow,
   lastUser,
   logFailure,
   modelLabel,
@@ -27,13 +23,9 @@ import {
   review,
   reviseDetails,
   revisionMessage,
-  routeOptions,
   type State,
   setFusionBar,
   type Transition,
-  type Workflow,
-  workflowLimit,
-  workflowName,
   workingLabel,
 } from "./fusion.ts";
 
@@ -71,42 +63,6 @@ function branchState(ctx: ExtensionContext): State | undefined {
     : base;
 }
 
-export function pendingOverride(
-  ctx: ExtensionContext,
-  task?: number,
-): Workflow | undefined {
-  const branch = ctx.sessionManager.getBranch();
-  const index = branch.findLastIndex(
-    (entry) => entry.type === "custom" && entry.customType === "fusion.next",
-  );
-  if (index < 0) return;
-  const selected = branch[index];
-  const value =
-    selected?.type === "custom"
-      ? (selected.data as { workflow?: unknown } | undefined)?.workflow
-      : undefined;
-  if (typeof value !== "string" || !isWorkflow(value)) return;
-  const later = branch.slice(index + 1);
-  if (
-    later.some(
-      (entry) =>
-        entry.type === "custom" &&
-        entry.customType === "pi.virtual-model-state" &&
-        (entry.data as { provider?: string })?.provider === FUSION_PROVIDER,
-    )
-  )
-    return;
-  const firstUser = later.find(
-    (entry) => entry.type === "message" && entry.message.role === "user",
-  );
-  if (
-    firstUser?.type === "message" &&
-    (task === undefined || firstUser.message.timestamp !== task)
-  )
-    return;
-  return value;
-}
-
 export function observedTaskCost(
   ctx: ExtensionContext,
   state: State,
@@ -140,8 +96,6 @@ export default function (pi: ExtensionAPI) {
     }
     return cfg;
   };
-  const currentEffort = (ctx: ExtensionContext) =>
-    fusionEffort(ctx.thinkingLevel ?? pi.getThinkingLevel());
   const availableModels = (ctx: ExtensionContext) =>
     new Set(
       ctx.modelRegistry
@@ -163,10 +117,10 @@ export default function (pi: ExtensionAPI) {
       ),
     );
   const showReadyBar = (ctx: ExtensionContext) => {
-    const queued = pendingOverride(ctx);
-    setFusionBar(ctx, renderStatus(ctx.ui, { kind: "ready", queued }));
+    setFusionBar(ctx, renderStatus(ctx.ui, { kind: "ready" }));
   };
   const activateFusion = (ctx: ExtensionContext) => {
+    const path = configPath(ctx.cwd);
     try {
       const cfg = load(ctx.cwd);
       const available = availableModels(ctx);
@@ -181,7 +135,7 @@ export default function (pi: ExtensionAPI) {
         missing.unshift(routerKey);
       if (missing.length)
         ctx.ui.notify(
-          `Fusion config references unavailable models: ${missing.join(", ")}`,
+          `Fusion config ${path} references unavailable models: ${missing.join(", ")}`,
           "warning",
         );
     } catch (error) {
@@ -195,116 +149,6 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.registerMessageRenderer?.("fusion.revise", renderReviseCard);
-
-  pi.registerCommand("fusion", {
-    description:
-      "Choose workflow for the next Fusion task (single, cascade, critique, auto) or inspect status",
-    getArgumentCompletions: (prefix) =>
-      ["auto", "single", "cascade", "critique", "status"]
-        .filter((value) => value.startsWith(prefix.trim().toLowerCase()))
-        .map((value) => ({ value, label: value })),
-    handler: async (args, ctx) => {
-      let value = args.trim().toLowerCase();
-      if (value === "status") {
-        try {
-          const path = configPath(ctx.cwd);
-          const cfg = load(ctx.cwd);
-          const effort = currentEffort(ctx);
-          const available = availableModels(ctx);
-          ctx.ui.notify(
-            formatConfigSummary({
-              path,
-              config: cfg,
-              effort,
-              allowedWorkflows: routeOptions(effort, workflowLimit(cfg))
-                .workflows,
-              queued: pendingOverride(ctx),
-              availableModels: available,
-              routerAvailable: isRouterAvailable(ctx, cfg, available),
-            }),
-            "info",
-          );
-        } catch (error) {
-          ctx.ui.notify(
-            error instanceof Error ? error.message : String(error),
-            "error",
-          );
-        }
-        return;
-      }
-      if (!isFusionModel(ctx.model) || !ctx.isIdle()) {
-        ctx.ui.notify(
-          `Select ${FUSION_MODEL_ID} and wait for the current task to finish first`,
-          "warning",
-        );
-        return;
-      }
-      const effort = currentEffort(ctx);
-      if (!value) {
-        if (ctx.hasUI && typeof ctx.ui.select === "function") {
-          const allowed = routeOptions(effort, workflowLimit(load(ctx.cwd)));
-          const queued = pendingOverride(ctx);
-          const choices: Array<{ value: string; label: string }> = [
-            {
-              value: "auto",
-              label: `Auto (adaptive)${!queued ? " · active" : ""}`,
-            },
-            ...allowed.workflows.map((w) => ({
-              value: w,
-              label: `${workflowName(w)}${queued === w ? " · queued" : ""}`,
-            })),
-          ];
-          const picked = await ctx.ui.select(
-            "Choose workflow for next task",
-            choices.map((c) => c.label),
-          );
-          if (!picked) return;
-          const match = choices.find((c) => c.label === picked);
-          if (!match) return;
-          value = match.value;
-        } else {
-          ctx.ui.notify(
-            "Usage: /fusion single|cascade|critique|auto|status",
-            "warning",
-          );
-          return;
-        }
-      }
-      if (value !== "auto" && !isWorkflow(value)) {
-        ctx.ui.notify(
-          "Usage: /fusion single|cascade|critique|auto|status",
-          "warning",
-        );
-        return;
-      }
-      if (value !== "auto") {
-        const allowed = routeOptions(effort, workflowLimit(load(ctx.cwd)));
-        if (!allowed.workflows.includes(value)) {
-          ctx.ui.notify(
-            `${effortLabel(effort)} cannot use ${value} with the current reviewer cap`,
-            "warning",
-          );
-          return;
-        }
-      }
-      pi.appendEntry("fusion.next", {
-        workflow: value === "auto" ? null : value,
-      });
-      setFusionBar(
-        ctx,
-        renderStatus(ctx.ui, {
-          kind: "ready",
-          queued: value === "auto" ? undefined : value,
-        }),
-      );
-      ctx.ui.notify(
-        value === "auto"
-          ? "Next task will use adaptive routing."
-          : `Next task will use ${workflowName(value)}.`,
-        "info",
-      );
-    },
-  });
 
   const disclosed = new Set<string>();
   /** Tell the user once per config which remote models will see their code. */
@@ -340,22 +184,8 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("thinking_level_select", (event, ctx) => {
-    if (!isFusionModel(ctx.model)) return;
-    showReadyBar(ctx);
-    const queued = pendingOverride(ctx);
-    if (!queued) return;
-    try {
-      const effort = fusionEffort(event.level);
-      const allowed = routeOptions(effort, workflowLimit(load(ctx.cwd)));
-      if (!allowed.workflows.includes(queued))
-        ctx.ui.notify(
-          `Queued /fusion ${queued} is incompatible with ${effortLabel(effort)}; switch back or run /fusion auto.`,
-          "warning",
-        );
-    } catch {
-      // Config errors are already reported on activation.
-    }
+  pi.on("thinking_level_select", (_event, ctx) => {
+    if (isFusionModel(ctx.model)) showReadyBar(ctx);
   });
 
   pi.registerVirtualModel<State>({
@@ -377,26 +207,8 @@ export default function (pi: ExtensionAPI) {
         request.reason === "user" &&
         user &&
         (!existing || user.timestamp !== existing.task);
-      const select = async () => {
-        if (!user) return undefined;
-        const forced = pendingOverride(ctx, user.timestamp);
-        try {
-          return await choose(ctx, cfg, request, user, forced);
-        } catch (error) {
-          if (forced) {
-            ctx.ui.setWorkingMessage?.();
-            setFusionBar(
-              ctx,
-              renderStatus(ctx.ui, {
-                kind: "warning",
-                summary: `${workflowName(forced)} unavailable`,
-              }),
-            );
-            ctx.ui.notify(String(error), "warning");
-          }
-          throw error;
-        }
-      };
+      const select = async () =>
+        user ? await choose(ctx, cfg, request, user) : undefined;
       const state = fresh
         ? await select()
         : (existing ?? (user ? await select() : undefined));
