@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/pi-contrib/pi-fusion/compare/v0.2.1...v0.2.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **ui:** drop tier labels from live lines and show model display names ([6d7e036](https://github.com/pi-contrib/pi-fusion/commit/6d7e0363c4c85f9a894a7878388a97188c3bde13))
+* update tests for removed effort fields and apply formatting ([57aa86c](https://github.com/pi-contrib/pi-fusion/commit/57aa86c30e018a82387f8785229cc3c9bb77adc2))
+
 ## [0.2.1](https://github.com/pi-contrib/pi-fusion/compare/v0.2.0...v0.2.1) (2026-11-28)
 
 
