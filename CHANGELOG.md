@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/pi-contrib/pi-fusion/compare/v0.2.2...v0.2.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* remove /fusion command; config file is the single source of truth ([e3f76e5](https://github.com/pi-contrib/pi-fusion/commit/e3f76e56c2c87184e200e130381a6a1b6e534ee2))
+
 ## [0.2.2](https://github.com/pi-contrib/pi-fusion/compare/v0.2.1...v0.2.2) (2026-11-28)
 
 
