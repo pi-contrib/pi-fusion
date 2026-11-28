@@ -255,7 +255,7 @@ export async function choose(
     signalChoice = signal;
   };
   setFusionBar(ctx, undefined);
-  ctx.ui.setWorkingMessage?.(workingLabel({ kind: "routing", effort }));
+  ctx.ui.setWorkingMessage?.(workingLabel({ kind: "routing" }));
   try {
     choice = await bounded(
       async (signal) => {
@@ -318,7 +318,7 @@ export async function choose(
     fallback = true;
     logFailure(ctx, "routing failed", error);
     const tier: Tier = effort === "max" ? "strong" : config.defaultAuthor;
-    const authorLabel = modelLabel(config[tier], config);
+    const authorLabel = modelLabel(config[tier], config, ctx.modelRegistry);
     const reason = error instanceof Error ? error.message : String(error);
     ctx.ui.notify(
       `Router unavailable (${reason}) — continuing with ${authorLabel}.`,

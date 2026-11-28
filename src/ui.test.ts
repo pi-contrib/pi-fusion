@@ -36,7 +36,7 @@ test("renderStatus produces plain-English themed lines without redundant enum ja
     effort: "standard",
     model: "gpt-5.6-luna",
   });
-  assert.equal(completed, "✓ Completed with gpt-5.6-luna · Standard");
+  assert.equal(completed, "✓ Completed with gpt-5.6-luna");
   assert.doesNotMatch(completed, /Single complete|router signal:|policy:/);
 
   const ready = renderStatus(undefined, {
@@ -44,10 +44,10 @@ test("renderStatus produces plain-English themed lines without redundant enum ja
     effort: "high",
     queued: "critique",
   });
-  assert.equal(ready, "◆ Next task: Critique · High");
+  assert.equal(ready, "◆ Next task: Critique");
 
   const idle = renderStatus(undefined, { kind: "ready", effort: "standard" });
-  assert.equal(idle, "◆ Fusion · Standard");
+  assert.equal(idle, "◆ Fusion");
 
   const reviewing = renderStatus(undefined, {
     kind: "reviewing",
@@ -55,7 +55,7 @@ test("renderStatus produces plain-English themed lines without redundant enum ja
     workflow: "critique",
     target: "2 critics",
   });
-  assert.equal(reviewing, "● Reviewing draft with 2 critics · High");
+  assert.equal(reviewing, "● Reviewing draft with 2 critics");
 
   const accepted = renderStatus(undefined, {
     kind: "accepted",
@@ -93,11 +93,38 @@ test("modelLabel uses short ID unless distinct providers share an ID", () => {
   );
 });
 
+test("modelLabel prefers registry display names and falls back to the ID", () => {
+  const registry = {
+    find: (provider: string, id: string) =>
+      id === "gpt-5.6-luna" ? { name: "GPT-5.6 Luna" } : undefined,
+  };
+  assert.equal(
+    modelLabel(ref("gpt-5.6-luna", "openai-codex"), undefined, registry),
+    "GPT-5.6 Luna",
+  );
+  assert.equal(
+    modelLabel(ref("other", "openai-codex"), undefined, registry),
+    "other",
+  );
+  assert.equal(
+    modelLabel(
+      ref("gpt-5.6-luna", "openai-codex"),
+      {
+        ...mockConfig,
+        fast: ref("gpt-5.6-luna", "openai-codex"),
+        strong: ref("gpt-5.6-luna", "other"),
+      },
+      registry,
+    ),
+    "GPT-5.6 Luna (openai-codex)",
+  );
+});
+
 test("workingLabel returns natural stage labels", () => {
   assert.equal(workingLabel({ kind: "routing" }), "Choosing workflow");
   assert.equal(
     workingLabel({ kind: "routing", effort: "high" }),
-    "Choosing workflow · High",
+    "Choosing workflow",
   );
   assert.equal(
     workingLabel({
@@ -105,15 +132,15 @@ test("workingLabel returns natural stage labels", () => {
       model: "gpt-5.6-luna",
       effort: "standard",
     }),
-    "Drafting with gpt-5.6-luna · Standard",
+    "Drafting with gpt-5.6-luna",
   );
   assert.equal(
     workingLabel({ kind: "reviewing", target: "2 critics", effort: "high" }),
-    "Reviewing draft with 2 critics · High",
+    "Reviewing draft with 2 critics",
   );
   assert.equal(
     workingLabel({ kind: "revising", model: "gpt-5.6-sol", effort: "high" }),
-    "Revising with gpt-5.6-sol · High",
+    "Revising with gpt-5.6-sol",
   );
 });
 
@@ -200,11 +227,11 @@ test("setFusionBar renders flush-left without leading whitespace and truncates c
         },
       } as never,
     },
-    "✓ Completed with gpt-5.6-luna · Standard",
+    "✓ Completed with gpt-5.6-luna",
   );
   assert.equal(typeof factory, "function");
   const full = factory?.().render(80)[0] ?? "";
-  assert.equal(full, "✓ Completed with gpt-5.6-luna · Standard");
+  assert.equal(full, "✓ Completed with gpt-5.6-luna");
   assert.equal(full.startsWith(" "), false);
   const narrow = factory?.().render(17)[0] ?? "";
   assert.match(narrow, /^✓ Completed with/);

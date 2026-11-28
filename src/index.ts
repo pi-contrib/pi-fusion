@@ -19,6 +19,7 @@ import {
   lastUser,
   logFailure,
   modelLabel,
+  modelName,
   type PhaseUpdate,
   physical,
   renderReviseCard,
@@ -161,10 +162,9 @@ export default function (pi: ExtensionAPI) {
         cfg.router.id,
       ),
     );
-  const showReadyBar = (ctx: ExtensionContext, level?: string) => {
-    const effort = level ? fusionEffort(level) : currentEffort(ctx);
+  const showReadyBar = (ctx: ExtensionContext) => {
     const queued = pendingOverride(ctx);
-    setFusionBar(ctx, renderStatus(ctx.ui, { kind: "ready", effort, queued }));
+    setFusionBar(ctx, renderStatus(ctx.ui, { kind: "ready", queued }));
   };
   const activateFusion = (ctx: ExtensionContext) => {
     try {
@@ -294,7 +294,6 @@ export default function (pi: ExtensionAPI) {
         ctx,
         renderStatus(ctx.ui, {
           kind: "ready",
-          effort,
           queued: value === "auto" ? undefined : value,
         }),
       );
@@ -322,7 +321,9 @@ export default function (pi: ExtensionAPI) {
         ? [cfg.judge]
         : cfg.critics.slice(0, state.reviewerLimit ?? cfg.critics.length);
     ctx.ui.notify(
-      `Review will share your request, draft, tool output, and Git diffs with ${reviewers.map((r) => modelLabel(r, cfg)).join(", ")}.`,
+      `Review will share your request, draft, tool output, and Git diffs with ${reviewers
+        .map((r) => `${modelName(r, ctx.modelRegistry)} (${r.provider})`)
+        .join(", ")}.`,
       "info",
     );
   };
@@ -341,7 +342,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("thinking_level_select", (event, ctx) => {
     if (!isFusionModel(ctx.model)) return;
-    showReadyBar(ctx, event.level);
+    showReadyBar(ctx);
     const queued = pendingOverride(ctx);
     if (!queued) return;
     try {
@@ -401,12 +402,12 @@ export default function (pi: ExtensionAPI) {
         : (existing ?? (user ? await select() : undefined));
       if (!state) throw new Error("Fusion needs a user request");
       const model = physical(ctx, state.author);
-      const authorName = modelLabel(state.author, cfg);
+      const authorName = modelLabel(state.author, cfg, ctx.modelRegistry);
       const stage = state.phase === "revision" ? "revising" : "drafting";
       // Hide the above-editor widget while streaming so Pi's working border is the single live status line.
       setFusionBar(ctx, undefined);
       ctx.ui.setWorkingMessage?.(
-        workingLabel({ kind: stage, model: authorName, effort: state.effort }),
+        workingLabel({ kind: stage, model: authorName }),
       );
       return {
         model,
@@ -442,7 +443,7 @@ export default function (pi: ExtensionAPI) {
     );
     const reviewTarget =
       state.workflow === "cascade"
-        ? modelLabel(cfg.judge, cfg)
+        ? modelLabel(cfg.judge, cfg, ctx.modelRegistry)
         : `${criticCount} ${criticCount === 1 ? "critic" : "critics"}`;
     if (state.workflow !== "single" && !overBudget) {
       discloseReviewers(ctx, cfg, state);
@@ -451,7 +452,6 @@ export default function (pi: ExtensionAPI) {
         workingLabel({
           kind: "reviewing",
           target: reviewTarget,
-          effort: state.effort,
         }),
       );
     }
@@ -485,7 +485,7 @@ export default function (pi: ExtensionAPI) {
     } else {
       transition = await review(ctx, cfg, state, proof, ctx.signal);
     }
-    const authorName = modelLabel(transition.author, cfg);
+    const authorName = modelLabel(transition.author, cfg, ctx.modelRegistry);
     const hasPartialFailure = Boolean(transition.failuresList?.length);
     if (transition.outcome === "skipped" || transition.outcome === "degraded") {
       ctx.ui.notify(transition.note, "warning");
@@ -508,7 +508,6 @@ export default function (pi: ExtensionAPI) {
         workingLabel({
           kind: "revising",
           model: authorName,
-          effort: state.effort,
         }),
       );
     } else if (transition.outcome === "accepted") {
@@ -522,7 +521,6 @@ export default function (pi: ExtensionAPI) {
         ctx,
         renderStatus(ctx.ui, {
           kind: "completed",
-          effort: state.effort,
           model: authorName,
         }),
       );
@@ -569,7 +567,7 @@ export default function (pi: ExtensionAPI) {
     } catch {
       // Fall back to short model ID if config cannot be loaded.
     }
-    const authorName = modelLabel(state.author, cfg);
+    const authorName = modelLabel(state.author, cfg, ctx.modelRegistry);
     if (state.outcome === "degraded" || state.outcome === "skipped") {
       setFusionBar(
         ctx,
@@ -594,7 +592,6 @@ export default function (pi: ExtensionAPI) {
         ctx,
         renderStatus(ctx.ui, {
           kind: "completed",
-          effort: state.effort,
           model: authorName,
         }),
       );

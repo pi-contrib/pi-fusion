@@ -70,7 +70,7 @@ test("virtual route persists through tool continuations and retry; direct uses d
   assert.equal(first.state?.workflow, "cascade");
   assert.equal(first.state?.routeReason, "router signal: fast-draft");
   assert.equal(statuses.at(-1), undefined);
-  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna · High");
+  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna");
   const next = await ext.route(
     routeRequest([user], "high", {
       reason: "continuation",
@@ -80,7 +80,7 @@ test("virtual route persists through tool continuations and retry; direct uses d
     ctx,
   );
   assert.equal(next.model.id, first.model.id);
-  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna · High");
+  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna");
   const retry = await ext.route(
     routeRequest([user], "high", {
       reason: "retry",
@@ -127,7 +127,7 @@ test("virtual route persists through tool continuations and retry; direct uses d
   );
   assert.ok(ext.handlers.agent_before_settle);
   assert.equal(statuses.at(-1), undefined);
-  assert.equal(workingMessages.at(-1), "Revising with gpt-5.6-sol · High");
+  assert.equal(workingMessages.at(-1), "Revising with gpt-5.6-sol");
   // A fork with the saved route but without the revision marker retains its original author.
   ext.entries.pop();
   const fork = await ext.route(
@@ -138,7 +138,7 @@ test("virtual route persists through tool continuations and retry; direct uses d
     ctx,
   );
   assert.equal(fork.model.id, "gpt-5.6-luna");
-  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna · High");
+  assert.equal(workingMessages.at(-1), "Drafting with gpt-5.6-luna");
 });
 
 test("Standard runs one author across tools and retry without evidence or review", async () => {
@@ -205,7 +205,7 @@ test("Standard runs one author across tools and retry without evidence or review
   assert.equal(settled?.continue, false);
   assert.equal(executions, 0);
   assert.ok(
-    statuses.some((s) => s?.includes("Completed with gpt-5.6-sol · Standard")),
+    statuses.some((s) => s?.includes("Completed with gpt-5.6-sol")),
   );
 });
 

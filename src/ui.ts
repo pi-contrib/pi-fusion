@@ -53,8 +53,22 @@ export function workflowName(workflow: Workflow): string {
 }
 
 /** Prefer concise model IDs; qualify with provider only when distinct providers share an ID. */
-export function modelLabel(ref: Ref, config?: Config): string {
-  if (!config) return ref.id;
+type ModelNames = {
+  find?: (provider: string, id: string) => { name?: string } | undefined;
+};
+
+/** Human-readable model name from the registry, falling back to the raw ID. */
+export function modelName(ref: Ref, registry?: ModelNames): string {
+  return registry?.find?.(ref.provider, ref.id)?.name || ref.id;
+}
+
+export function modelLabel(
+  ref: Ref,
+  config?: Config,
+  registry?: ModelNames,
+): string {
+  const name = modelName(ref, registry);
+  if (!config) return name;
   const all = [
     config.router,
     config.fast,
@@ -65,20 +79,20 @@ export function modelLabel(ref: Ref, config?: Config): string {
   const providers = new Set(
     all.filter((entry) => entry.id === ref.id).map((entry) => entry.provider),
   );
-  return providers.size > 1 ? `${ref.provider}/${ref.id}` : ref.id;
+  if (providers.size <= 1) return name;
+  return name === ref.id ? `${ref.provider}/${ref.id}` : `${name} (${ref.provider})`;
 }
 
 export type StatusInput =
-  | { kind: "ready"; effort: FusionEffort; queued?: Workflow }
-  | { kind: "drafting"; effort: FusionEffort; model: string }
+  | { kind: "ready"; queued?: Workflow }
+  | { kind: "drafting"; model: string }
   | {
       kind: "reviewing";
-      effort: FusionEffort;
       workflow: "cascade" | "critique";
       target: string;
     }
-  | { kind: "revising"; effort: FusionEffort; model: string }
-  | { kind: "completed"; effort: FusionEffort; model: string }
+  | { kind: "revising"; model: string }
+  | { kind: "completed"; model: string }
   | { kind: "accepted"; model: string }
   | { kind: "revised"; model: string }
   | { kind: "warning"; summary: string; detail?: string }
@@ -93,16 +107,16 @@ export function renderStatus(
   switch (input.kind) {
     case "ready":
       return input.queued
-        ? `${t.fg("accent", "◆")} ${t.fg("dim", "Next task:")} ${t.fg("text", workflowName(input.queued))}${sep}${t.fg("muted", shortEffort(input.effort))}`
-        : `${t.fg("dim", "◆")} ${t.fg("muted", "Fusion")}${sep}${t.fg("dim", shortEffort(input.effort))}`;
+        ? `${t.fg("accent", "◆")} ${t.fg("dim", "Next task:")} ${t.fg("text", workflowName(input.queued))}`
+        : `${t.fg("dim", "◆")} ${t.fg("muted", "Fusion")}`;
     case "drafting":
-      return `${t.fg("accent", "●")} ${t.fg("dim", "Drafting with")} ${t.fg("text", input.model)}${sep}${t.fg("muted", shortEffort(input.effort))}`;
+      return `${t.fg("accent", "●")} ${t.fg("dim", "Drafting with")} ${t.fg("text", input.model)}`;
     case "reviewing":
-      return `${t.fg("accent", "●")} ${t.fg("dim", "Reviewing draft with")} ${t.fg("text", input.target)}${sep}${t.fg("muted", shortEffort(input.effort))}`;
+      return `${t.fg("accent", "●")} ${t.fg("dim", "Reviewing draft with")} ${t.fg("text", input.target)}`;
     case "revising":
-      return `${t.fg("accent", "●")} ${t.fg("dim", "Revising with")} ${t.fg("text", input.model)}${sep}${t.fg("muted", shortEffort(input.effort))}`;
+      return `${t.fg("accent", "●")} ${t.fg("dim", "Revising with")} ${t.fg("text", input.model)}`;
     case "completed":
-      return `${t.fg("success", "✓")} ${t.fg("dim", `Completed with ${input.model} · ${shortEffort(input.effort)}`)}`;
+      return `${t.fg("success", "✓")} ${t.fg("dim", `Completed with ${input.model}`)}`;
     case "accepted":
       return `${t.fg("success", "✓")} ${t.fg("dim", `Review passed · Draft by ${input.model}`)}`;
     case "revised":
@@ -167,21 +181,20 @@ export function setFusionBar(
 
 export function workingLabel(
   stage:
-    | { kind: "routing"; effort?: FusionEffort }
-    | { kind: "drafting"; model: string; effort?: FusionEffort }
-    | { kind: "reviewing"; target: string; effort?: FusionEffort }
-    | { kind: "revising"; model: string; effort?: FusionEffort },
+    | { kind: "routing" }
+    | { kind: "drafting"; model: string }
+    | { kind: "reviewing"; target: string }
+    | { kind: "revising"; model: string },
 ): string {
-  const suffix = stage.effort ? ` · ${shortEffort(stage.effort)}` : "";
   switch (stage.kind) {
     case "routing":
-      return `Choosing workflow${suffix}`;
+      return `Choosing workflow`;
     case "drafting":
-      return `Drafting with ${stage.model}${suffix}`;
+      return `Drafting with ${stage.model}`;
     case "reviewing":
-      return `Reviewing draft with ${stage.target}${suffix}`;
+      return `Reviewing draft with ${stage.target}`;
     case "revising":
-      return `Revising with ${stage.model}${suffix}`;
+      return `Revising with ${stage.model}`;
   }
 }
 

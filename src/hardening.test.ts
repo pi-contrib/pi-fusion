@@ -207,13 +207,13 @@ test("session_start and model_select validate configured models, clear status on
     notices.at(-1)?.message ?? "",
     /unavailable models.*typesafe\/jev-latest.*openai-codex\/gpt-5\.6-sol/,
   );
-  assert.match(bars.at(-1) ?? "", /◆ Fusion · High/);
+  assert.match(bars.at(-1) ?? "", /◆ Fusion/);
 
   // Bare /fusion opens interactive selector and queues the chosen workflow.
   await ext.command("", ctx);
   assert.ok(selectOptions.some((o) => o.startsWith("Auto (adaptive)")));
   assert.ok(selectOptions.some((o) => o.startsWith("Critique")));
-  assert.match(bars.at(-1) ?? "", /◆ Next task: Critique · High/);
+  assert.match(bars.at(-1) ?? "", /◆ Next task: Critique/);
 
   // /fusion status reports config path, allowed workflows, and model availability.
   await ext.command("status", ctx);
@@ -326,9 +326,9 @@ test("visible review UX registers custom card renderer, deduplicates toasts, upd
   assert.equal(notices.length, 1);
   assert.match(notices[0]?.message ?? "", /Review will share.*gpt-5\.6-sol/);
   assert.ok(
-    workingMessages.includes("Reviewing draft with gpt-5.6-sol · High"),
+    workingMessages.includes("Reviewing draft with gpt-5.6-sol"),
   );
-  assert.equal(workingMessages.at(-1), "Revising with gpt-5.6-sol · High");
+  assert.equal(workingMessages.at(-1), "Revising with gpt-5.6-sol");
   // Above-editor widget stays hidden while streaming so only Pi's working border shows.
   assert.equal(bars.at(-1), undefined);
   const reviseEntry = settled?.entries?.find(
