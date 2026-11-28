@@ -209,145 +209,14 @@ test("chat routing records consistent categorical signal without an extra call",
   assert.equal(fallback.routeReason, "routing unavailable");
 });
 
-test("forced routes use only meaningful tier choices; fixed tiers skip router", async () => {
-  const forced: Array<[ThinkingLevel, Workflow, Tier, number]> = [
-    ["high", "cascade", "fast", 0],
-    ["xhigh", "critique", "strong", 0],
-    ["xhigh", "single", "strong", 0],
-    ["medium", "single", "strong", 1],
-    ["high", "critique", "strong", 1],
-  ];
-  for (const [level, workflow, tier, expectedCalls] of forced) {
-    const { ctx, calls } = createMockChatContext({
-      router: '{"tier":"strong"}',
-    });
-    const state = await choose(
-      ctx,
-      mockConfig,
-      routeReq(level),
-      user,
-      workflow,
-    );
-    assert.equal(state.workflow, workflow);
-    assert.equal(state.tier, tier);
-    assert.equal(state.routeReason, `override: ${workflow}`);
-    assert.equal(calls.length, expectedCalls);
-    if (expectedCalls) {
-      assert.match(calls[0]?.prompt ?? "", /choose tier only/);
-      assert.doesNotMatch(
-        calls[0]?.prompt ?? "",
-        /Return JSON only with workflow/,
-      );
-    }
-  }
-  const rejected: Array<[ThinkingLevel, Workflow, number]> = [
-    ["low", "critique", 2],
-    ["high", "critique", 1],
-    ["xhigh", "cascade", 2],
-  ];
-  for (const [level, workflow, cap] of rejected) {
-    const cfg = { ...mockConfig, budget: { maxReviewerCalls: cap } };
-    await assert.rejects(
-      choose(
-        createMockChatContext({}).ctx,
-        cfg,
-        routeReq(level),
-        user,
-        workflow,
-      ),
-      /cannot use/,
-    );
-  }
-});
-
-test("forced classifier asks tier only, contradictory or invalid answers retain forced workflow with default author", async () => {
-  const payloads: Array<{
-    questions: Record<string, unknown>;
-    state: { allowed: { workflows: string[] } };
-  }> = [];
-  let answers: Record<string, unknown> = {
-    tier: { type: "choice", choice: "strong" },
-  };
-  const { ctx, raw } = createMockChatContext({});
-  raw.modelRegistry.findOfType = () => ({});
-  raw.modelRegistry.classify = async (_, payload) => {
-    payloads.push(payload as (typeof payloads)[number]);
-    return { stopReason: "stop", answers };
-  };
-  let result = await choose(
-    ctx,
-    mockConfig,
-    routeReq("high"),
-    user,
-    "critique",
-  );
-  assert.equal(result.tier, "strong");
-  assert.deepEqual(Object.keys(payloads[0]?.questions ?? {}), ["tier"]);
-  assert.deepEqual(payloads[0]?.state.allowed.workflows, ["critique"]);
-  answers = {
-    workflow: { type: "choice", choice: "single" },
-    tier: { type: "choice", choice: "strong" },
-  };
-  result = await choose(ctx, mockConfig, routeReq("high"), user, "critique");
-  assert.equal(result.workflow, "critique");
-  assert.equal(result.tier, "fast");
-  assert.match(
-    result.routeReason ?? "",
-    /override: critique.*tier routing unavailable/,
-  );
-  const invalidChat = createMockChatContext({
-    router: '{"workflow":"single","tier":"strong"}',
-  });
-  result = await choose(
-    invalidChat.ctx,
-    mockConfig,
-    routeReq("high"),
-    user,
-    "critique",
-  );
-  assert.equal(result.workflow, "critique");
-  assert.equal(result.tier, "fast");
-  assert.match(result.routeReason ?? "", /tier routing unavailable/);
-  const hanging = createMockChatContext(
-    { router: "{}" },
-    { delay: () => new Promise((resolve) => setTimeout(resolve, 50)) },
-  );
-  result = await choose(
-    hanging.ctx,
-    { ...mockConfig, timeoutMs: 5 },
-    routeReq("high"),
-    user,
-    "critique",
-  );
-  assert.equal(result.workflow, "critique");
-  assert.equal(result.tier, "fast");
-  const cancelled = new AbortController();
-  cancelled.abort(new Error("cancelled"));
-  await assert.rejects(
-    choose(
-      ctx,
-      mockConfig,
-      routeReq("high", cancelled.signal),
-      user,
-      "critique",
-    ),
-    /cancelled/,
-  );
-});
-
-test("forced Critique keeps the initial author after parallel review and stops after one revision", async () => {
+test("Critique keeps the initial author after parallel review and stops after one revision", async () => {
   const { ctx, calls } = createMockChatContext({
-    router: '{"tier":"strong"}',
+    router: '{"workflow":"critique","tier":"strong"}',
     c1: '{"findings":"fix test"}',
     c2: '{"findings":"check edge"}',
   });
-  const routed = await choose(
-    ctx,
-    mockConfig,
-    routeReq("high"),
-    user,
-    "critique",
-  );
+  const routed = await choose(ctx, mockConfig, routeReq("high"), user);
+  assert.equal(routed.workflow, "critique");
   const next = await review(ctx, mockConfig, routed, "draft");
   assert.equal(next.author.id, "strong");
   assert.equal(next.phase, "revision");
@@ -359,28 +228,6 @@ test("forced Critique keeps the initial author after parallel review and stops a
     advance({ ...routed, phase: "revision" }, mockConfig, {}).phase,
     "done",
   );
-});
-
-test("forced critique still observes task cost and existing review limits", async () => {
-  const { ctx, raw } = createMockChatContext({ router: '{"tier":"fast"}' });
-  raw.modelRegistry.streamSimple = () => ({
-    result: async () => ({
-      role: "assistant",
-      stopReason: "stop",
-      content: [{ type: "text", text: '{"tier":"fast"}' }],
-      usage: { cost: { total: 1 } },
-    }),
-  });
-  const result = await choose(
-    ctx,
-    { ...mockConfig, budget: { maxTaskCostUsd: 0.5 } },
-    routeReq("high"),
-    user,
-    "critique",
-  );
-  assert.equal(result.workflow, "single");
-  assert.equal(result.override, "critique");
-  assert.match(result.routeReason ?? "", /review skipped: task cost limit/);
 });
 
 test("routing timeout falls back by effort; cancellation propagates", async () => {

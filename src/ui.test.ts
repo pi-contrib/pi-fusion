@@ -9,7 +9,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { mockConfig, ref } from "./test-helpers.ts";
 import {
-  formatConfigSummary,
   modelLabel,
   renderReviseCard,
   renderStatus,
@@ -37,12 +36,6 @@ test("renderStatus produces plain-English themed lines without redundant enum ja
   });
   assert.equal(completed, "✓ Completed with gpt-5.6-luna");
   assert.doesNotMatch(completed, /Single complete|router signal:|policy:/);
-
-  const ready = renderStatus(undefined, {
-    kind: "ready",
-    queued: "critique",
-  });
-  assert.equal(ready, "◆ Next task: Critique");
 
   const idle = renderStatus(undefined, { kind: "ready" });
   assert.equal(idle, "◆ Fusion");
@@ -187,27 +180,6 @@ test("renderReviseCard renders compact collapsed preview and wrapped expanded fi
   assert.match(expandedText, /<warning>⚠ mock\/c3: timeout<\/warning>/);
   assert.match(expandedText, /ctrl\+o to collapse/);
   assert.doesNotMatch(expandedText, /Verify each finding/);
-});
-
-test("formatConfigSummary lists config path, allowed workflows, and model availability", () => {
-  const summary = formatConfigSummary({
-    path: "/tmp/fusion.json",
-    config: {
-      ...mockConfig,
-      budget: { maxReviewerCalls: 2, maxTaskCostUsd: 1.5, maxReviewMs: 15000 },
-    },
-    effort: "high",
-    allowedWorkflows: ["single", "cascade", "critique"],
-    queued: "critique",
-    availableModels: new Set(["mock/fast", "mock/judge", "mock/c1", "mock/c2"]),
-    routerAvailable: true,
-  });
-  assert.match(summary, /Fusion status \(High\)/);
-  assert.match(summary, /Config: \/tmp\/fusion\.json/);
-  assert.match(summary, /Next task: Critique \(override\)/);
-  assert.match(summary, /Router: ✓ mock\/router/);
-  assert.match(summary, /Strong author: ✗ mock\/strong/);
-  assert.match(summary, /soft cost cap: \$1\.50/);
 });
 
 test("setFusionBar renders flush-left without leading whitespace and truncates cleanly", () => {

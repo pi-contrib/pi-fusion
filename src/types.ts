@@ -21,10 +21,6 @@ export const routeSignals: RouteSignal[] = [
   "review-risk",
 ];
 
-export function isWorkflow(value: string): value is Workflow {
-  return value === "single" || value === "cascade" || value === "critique";
-}
-
 export type Config = {
   router: Ref;
   fast: Ref;
@@ -56,7 +52,6 @@ export type State = {
   routingCostUsd?: number;
   budgetNote?: string;
   routeReason?: string;
-  override?: Workflow;
   outcome?: Outcome;
   outcomeNote?: string;
 };
