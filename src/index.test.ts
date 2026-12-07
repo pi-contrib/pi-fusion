@@ -422,7 +422,6 @@ test("classifier offers only meaningful choices and rejects contrary answers", a
   );
   const contrary: Array<[ThinkingLevel, string, string]> = [
     ["low", "cascade", "fast"],
-    ["high", "cascade", "strong"],
     ["xhigh", "cascade", "strong"],
     ["xhigh", "single", "fast"],
   ];
@@ -440,4 +439,18 @@ test("classifier offers only meaningful choices and rejects contrary answers", a
     assert.equal(state.workflow, "single");
     assert.equal(state.tier, level === "xhigh" ? "strong" : "fast");
   }
+  // Cascade with a non-fast tier is corrected to a fast start, not rejected.
+  answer = {
+    workflow: { type: "choice", choice: "cascade" },
+    tier: { type: "choice", choice: "strong" },
+  };
+  const corrected = await choose(
+    ctx,
+    config,
+    { thinkingLevel: "high" } as ModelRouteRequest<State>,
+    user,
+  );
+  assert.equal(corrected.workflow, "cascade");
+  assert.equal(corrected.tier, "fast");
+  assert.notEqual(corrected.routeReason, "routing unavailable");
 });

@@ -69,6 +69,11 @@ test("Pi level mapping and allowed route combinations", () => {
         const value = { workflow, tier };
         if (allowed.includes(`${workflow}/${tier}`))
           assert.deepEqual(validateRoute(value, effort), value);
+        else if (workflow === "cascade" && allowed.includes("cascade/fast"))
+          assert.deepEqual(validateRoute(value, effort), {
+            workflow,
+            tier: "fast",
+          });
         else assert.throws(() => validateRoute(value, effort));
       }
   }
