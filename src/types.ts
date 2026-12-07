@@ -7,7 +7,7 @@ export type Workflow = "single" | "cascade" | "critique";
 export type Tier = "fast" | "strong";
 export type FusionEffort = "standard" | "high" | "max";
 export type Route = { workflow: Workflow; tier: Tier };
-export type Outcome = "accepted" | "revised" | "skipped" | "degraded";
+export type Outcome = "accepted" | "revised" | "skipped" | "degraded" | "error";
 export type RouteSignal =
   | "straightforward"
   | "complex"
@@ -50,6 +50,7 @@ export type State = {
   author: Ref;
   reviewerLimit?: number;
   routingCostUsd?: number;
+  reviewCostUsd?: number;
   budgetNote?: string;
   routeReason?: string;
   outcome?: Outcome;
@@ -62,6 +63,7 @@ export type PhaseUpdate = {
   author: Ref;
   outcome?: Outcome;
   note?: string;
+  reviewCostUsd?: number;
 };
 
 export type Transition = {
@@ -70,6 +72,7 @@ export type Transition = {
   feedback?: string;
   note: string;
   outcome?: Outcome;
+  reviewCostUsd?: number;
   findingsList?: string[];
   failuresList?: string[];
 };
@@ -78,6 +81,7 @@ export type ReviseDetails = {
   workflow: Exclude<Workflow, "single">;
   effort: FusionEffort;
   author: Ref;
+  authorLabel?: string;
   reviewerCount: number;
   findings: string[];
   failures: string[];

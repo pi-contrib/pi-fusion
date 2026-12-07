@@ -1,23 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
 import type { Config, Ref } from "./types.ts";
-
-/** An explicit path wins; otherwise a project override wins over the user default. */
-export function configPath(
-  cwd: string,
-  env: NodeJS.ProcessEnv = process.env,
-  home = homedir(),
-): string {
-  if (env.PI_FUSION_CONFIG) return resolve(cwd, env.PI_FUSION_CONFIG);
-  const project = resolve(cwd, ".pi/fusion.json");
-  if (existsSync(project)) return project;
-  const configHome =
-    env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME)
-      ? env.XDG_CONFIG_HOME
-      : join(home, ".config");
-  return join(configHome, "pi", "fusion.json");
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,7 +6,6 @@ const positive = (value: unknown): boolean =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 
 const ROOT_KEYS = new Set([
-  "$schema",
   "router",
   "fast",
   "strong",
@@ -117,22 +97,25 @@ export function configErrors(parsed: unknown): string[] {
   return errors;
 }
 
-export function loadConfig(path: string): Config {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
+/** Parse and validate a raw `"fusion"` config object from Pi's settings.json. */
+export function parseConfig(raw: unknown): Config {
+  if (raw === undefined)
     throw new Error(
-      `Cannot read fusion configuration ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      'Missing "fusion" configuration in Pi settings.json (~/.pi/agent/settings.json or .pi/settings.json)',
     );
-  }
   const errors = configErrors(raw);
   if (errors.length)
     throw new Error(
-      `Invalid fusion configuration ${path}:\n- ${errors.join("\n- ")}`,
+      `Invalid "fusion" configuration in Pi settings.json:\n- ${errors.join("\n- ")}`,
     );
   const typed = raw as Config;
   return { ...typed, timeoutMs: typed.timeoutMs ?? 15000 };
+}
+
+/** Read and validate the `"fusion"` section from Pi's effective settings. */
+export function loadSettingsConfig(settings: unknown): Config {
+  const raw = isRecord(settings) ? settings.fusion : undefined;
+  return parseConfig(raw);
 }
 
 /** Every distinct physical chat model the configuration depends on. */

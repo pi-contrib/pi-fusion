@@ -2,7 +2,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { configPath, configuredRefs, loadConfig } from "./config.ts";
+import { configuredRefs, loadSettingsConfig } from "./config.ts";
 import { evidence } from "./evidence.ts";
 import {
   advance,
@@ -12,6 +12,7 @@ import {
   FUSION_MODEL_ID,
   FUSION_MODEL_NAME,
   FUSION_PROVIDER,
+  FusionTimeoutError,
   lastUser,
   logFailure,
   modelLabel,
@@ -59,6 +60,7 @@ function branchState(ctx: ExtensionContext): State | undefined {
         author: update.author,
         outcome: update.outcome ?? base.outcome,
         outcomeNote: update.note ?? base.outcomeNote,
+        reviewCostUsd: update.reviewCostUsd ?? base.reviewCostUsd,
       }
     : base;
 }
@@ -68,16 +70,29 @@ export function observedTaskCost(
   state: State,
 ): number | undefined {
   const branch = ctx.sessionManager.getBranch();
-  const start = branch.findLastIndex(
+  let start = branch.findLastIndex(
     (e) =>
       e.type === "message" &&
       e.message.role === "user" &&
       e.message.timestamp === state.task,
   );
+  if (start < 0) {
+    // If compaction removed the user message, bound cost to entries after the route state or compaction.
+    const routeIdx = branch.findLastIndex(
+      (e) =>
+        e.type === "custom" &&
+        e.customType === "pi.virtual-model-state" &&
+        (e.data as { provider?: string; state?: { task?: number } })
+          ?.provider === FUSION_PROVIDER &&
+        (e.data as { state?: { task?: number } })?.state?.task === state.task,
+    );
+    const compactionIdx = branch.findLastIndex((e) => e.type === "compaction");
+    start = Math.max(routeIdx, compactionIdx);
+  }
   if (start < 0) return undefined;
   return branch.slice(start + 1).reduce((total, e) => {
     if (e.type !== "message" || e.message.role !== "assistant") return total;
-    const cost = e.message.usage?.cost.total;
+    const cost = e.message.usage?.cost?.total;
     return (
       total +
       (typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : 0)
@@ -86,16 +101,7 @@ export function observedTaskCost(
 }
 
 export default function (pi: ExtensionAPI) {
-  const settings = new Map<string, Config>();
-  const load = (cwd: string) => {
-    const path = configPath(cwd);
-    let cfg = settings.get(path);
-    if (!cfg) {
-      cfg = loadConfig(path);
-      settings.set(path, cfg);
-    }
-    return cfg;
-  };
+  const load = (): Config => loadSettingsConfig(pi.getSettings());
   const availableModels = (ctx: ExtensionContext) =>
     new Set(
       ctx.modelRegistry
@@ -120,9 +126,8 @@ export default function (pi: ExtensionAPI) {
     setFusionBar(ctx, renderStatus(ctx.ui, { kind: "ready" }));
   };
   const activateFusion = (ctx: ExtensionContext) => {
-    const path = configPath(ctx.cwd);
     try {
-      const cfg = load(ctx.cwd);
+      const cfg = load();
       const available = availableModels(ctx);
       const missing = configuredRefs(cfg)
         .map((ref) => `${ref.provider}/${ref.id}`)
@@ -135,7 +140,7 @@ export default function (pi: ExtensionAPI) {
         missing.unshift(routerKey);
       if (missing.length)
         ctx.ui.notify(
-          `Fusion config ${path} references unavailable models: ${missing.join(", ")}`,
+          `Fusion config references unavailable models: ${missing.join(", ")}`,
           "warning",
         );
     } catch (error) {
@@ -151,21 +156,27 @@ export default function (pi: ExtensionAPI) {
   pi.registerMessageRenderer?.("fusion.revise", renderReviseCard);
 
   const disclosed = new Set<string>();
-  /** Tell the user once per config which remote models will see their code. */
+  /** Tell the user once per reviewer model which remote models will see their code. */
   const discloseReviewers = (
     ctx: ExtensionContext,
     cfg: Config,
     state: State,
   ) => {
-    const path = configPath(ctx.cwd);
-    if (disclosed.has(path)) return;
-    disclosed.add(path);
     const reviewers =
       state.workflow === "cascade"
         ? [cfg.judge]
         : cfg.critics.slice(0, state.reviewerLimit ?? cfg.critics.length);
+    const fresh: typeof reviewers = [];
+    for (const ref of reviewers) {
+      const key = `${ref.provider}/${ref.id}`;
+      if (!disclosed.has(key)) {
+        disclosed.add(key);
+        fresh.push(ref);
+      }
+    }
+    if (!fresh.length) return;
     ctx.ui.notify(
-      `Review will share your request, draft, tool output, and Git diffs with ${reviewers
+      `Review will share your request, draft, tool output, and Git diffs with ${fresh
         .map((r) => `${modelName(r, ctx.modelRegistry)} (${r.provider})`)
         .join(", ")}.`,
       "info",
@@ -174,6 +185,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     if (isFusionModel(ctx.model)) activateFusion(ctx);
+  });
+
+  pi.on("session_tree", (_event, ctx) => {
+    if (isFusionModel(ctx.model)) showReadyBar(ctx);
   });
 
   pi.on("model_select", (event, ctx) => {
@@ -194,7 +209,7 @@ export default function (pi: ExtensionAPI) {
     name: FUSION_MODEL_NAME,
     thinkingLevels: ["low", "medium", "high", "xhigh"],
     async route(request, ctx) {
-      const cfg = load(ctx.cwd);
+      const cfg = load();
       if (request.reason === "direct")
         return {
           model: physical(ctx, cfg[cfg.defaultAuthor]),
@@ -230,10 +245,67 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    if (!isFusionModel(ctx.model) || event.outcome !== "completed") return;
-    const cfg = load(ctx.cwd);
+    if (!isFusionModel(ctx.model)) return;
     const state = branchState(ctx);
-    if (state?.phase !== "draft") return;
+    if (!state) return;
+    if (event.outcome === "error") {
+      const data: PhaseUpdate = {
+        task: state.task,
+        phase: "done",
+        author: state.author,
+        outcome: "error",
+        note: "Run failed",
+        reviewCostUsd: state.reviewCostUsd,
+      };
+      return {
+        entries: [
+          ...event.entries,
+          { type: "custom" as const, customType: "fusion.phase", data },
+        ],
+        continue: false,
+      };
+    }
+    if (event.outcome !== "completed") return;
+    if (state.phase === "revision") {
+      const data: PhaseUpdate = {
+        task: state.task,
+        phase: "done",
+        author: state.author,
+        outcome: "revised",
+        note: state.outcomeNote ?? "Revised after review",
+        reviewCostUsd: state.reviewCostUsd,
+      };
+      return {
+        entries: [
+          ...event.entries,
+          { type: "custom" as const, customType: "fusion.phase", data },
+        ],
+        continue: false,
+      };
+    }
+    if (state.phase !== "draft") return;
+    let cfg: Config;
+    try {
+      cfg = load();
+    } catch (error) {
+      logFailure(ctx, "invalid configuration during settle", error);
+      const note = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(note, "error");
+      const data: PhaseUpdate = {
+        task: state.task,
+        phase: "done",
+        author: state.author,
+        outcome: "degraded",
+        note: "Invalid Fusion configuration",
+      };
+      return {
+        entries: [
+          ...event.entries,
+          { type: "custom" as const, customType: "fusion.phase", data },
+        ],
+        continue: false,
+      };
+    }
     const spent = observedTaskCost(ctx, state);
     const overBudget =
       state.workflow !== "single" &&
@@ -286,12 +358,15 @@ export default function (pi: ExtensionAPI) {
         );
       } catch (error) {
         if (ctx.signal?.aborted) throw error;
-        logFailure(ctx, "review timed out", error);
+        const timedOut = error instanceof FusionTimeoutError;
+        logFailure(ctx, timedOut ? "review timed out" : "review failed", error);
         transition = {
           phase: "done",
           author: state.author,
           outcome: "degraded",
-          note: "Review timed out",
+          note: timedOut
+            ? "Review timed out"
+            : `Review failed: ${error instanceof Error ? error.message : String(error)}`,
         };
       }
     } else {
@@ -343,6 +418,7 @@ export default function (pi: ExtensionAPI) {
       author: transition.author,
       outcome: transition.outcome,
       note: transition.note,
+      reviewCostUsd: transition.reviewCostUsd,
     };
     const entries = [
       ...event.entries,
@@ -358,6 +434,7 @@ export default function (pi: ExtensionAPI) {
           state,
           transition,
           state.workflow === "cascade" ? 1 : criticCount,
+          authorName,
         ),
       } as (typeof entries)[number]);
     // Revision runs in Pi's normal tool-capable loop. This boundary never schedules a second review.
@@ -375,12 +452,21 @@ export default function (pi: ExtensionAPI) {
     if (!state) return;
     let cfg: Config | undefined;
     try {
-      cfg = load(ctx.cwd);
+      cfg = load();
     } catch {
       // Fall back to short model ID if config cannot be loaded.
     }
     const authorName = modelLabel(state.author, cfg, ctx.modelRegistry);
-    if (state.outcome === "degraded" || state.outcome === "skipped") {
+    if (state.outcome === "error") {
+      setFusionBar(
+        ctx,
+        renderStatus(ctx.ui, {
+          kind: "warning",
+          summary: state.outcomeNote ?? "Run failed",
+          detail: `${authorName} · Review skipped`,
+        }),
+      );
+    } else if (state.outcome === "degraded" || state.outcome === "skipped") {
       setFusionBar(
         ctx,
         renderStatus(ctx.ui, {

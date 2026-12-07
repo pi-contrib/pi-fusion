@@ -2,6 +2,6 @@ export const routePrompt = `Choose a task-aware route within the supplied Fusion
 
 export const judgePrompt = `Evaluate the completed draft against the original request and evidence. Return JSON only: {"decision":"accept"|"escalate","findings":"specific actionable findings"}. Accept if complete; escalate only for concrete defects or missing requirements.`;
 
-export const criticPrompt = `Independently evaluate the draft against the original request and evidence. Return JSON only: {"findings":"specific defects or omissions with evidence, or none"}. You have read-only context; do not modify the workspace.`;
+export const criticPrompt = `Independently evaluate the draft against the original request and evidence. Return JSON only: {"decision":"accept"|"revise","findings":"specific defects or omissions with evidence, or empty string when accepting"}. Accept if complete; request revision only for concrete defects or missing requirements. You have read-only context; do not modify the workspace.`;
 
 export const revisePrompt = `Verify each finding against the original request and evidence. Resolve confirmed issues, preserve meaningful disagreements, and finish the original task. This is the only revision; do not request another review.`;

@@ -15,6 +15,7 @@ import {
   type Tier,
   validateRoute,
   type Workflow,
+  workflowLimit,
 } from "./fusion.ts";
 import {
   createMockChatContext,
@@ -348,15 +349,101 @@ test("judge failure reports incomplete review; partial critic failure is identif
   const { ctx } = createMockChatContext({
     judge: new Error("offline"),
     c1: new Error("offline"),
-    c2: '{"findings":"none"}',
+    c2: '{"decision":"revise","findings":"missing null check"}',
   });
   assert.match(
     (await review(ctx, mockConfig, draftState("cascade"), "draft")).note,
     /could not complete/,
   );
-  assert.match(
-    (await review(ctx, mockConfig, draftState("critique"), "draft")).feedback ??
-      "",
-    /Review could not complete/,
+  const partialWithFindings = await review(
+    ctx,
+    mockConfig,
+    draftState("critique"),
+    "draft",
   );
+  assert.equal(partialWithFindings.phase, "revision");
+  assert.match(partialWithFindings.feedback ?? "", /missing null check/);
+  assert.match(partialWithFindings.feedback ?? "", /Review could not complete/);
+
+  // Partial critic failure with no actionable findings degrades instead of forcing a revision.
+  const noFindingsPartial = createMockChatContext({
+    c1: new Error("offline"),
+    c2: '{"decision":"accept","findings":""}',
+  });
+  const degraded = await review(
+    noFindingsPartial.ctx,
+    mockConfig,
+    draftState("critique"),
+    "draft",
+  );
+  assert.equal(degraded.phase, "done");
+  assert.equal(degraded.outcome, "degraded");
+  assert.match(degraded.note, /Review could not complete/);
+});
+
+test("Critique clean-pass accepts without revision and tracks reviewer costs", async () => {
+  const explicitAccept = createMockChatContext({
+    c1: '{"decision":"accept","findings":""}',
+    c2: '{"decision":"accept","findings":""}',
+  });
+  explicitAccept.raw.modelRegistry.streamSimple = (model) => ({
+    result: async () => ({
+      role: "assistant",
+      stopReason: "stop",
+      content: [
+        {
+          type: "text",
+          text:
+            model.id === "c1"
+              ? '{"decision":"accept","findings":""}'
+              : '{"findings":"none"}',
+        },
+      ],
+      usage: { cost: { total: 0.03 } },
+    }),
+  });
+  const clean = await review(
+    explicitAccept.ctx,
+    mockConfig,
+    draftState("critique"),
+    "draft",
+  );
+  assert.equal(clean.phase, "done");
+  assert.equal(clean.outcome, "accepted");
+  assert.equal(clean.note, "Review passed");
+  assert.equal(clean.reviewCostUsd, 0.06);
+
+  // Whitespace-only findings on escalate or revise are rejected as invalid.
+  const badJudge = createMockChatContext({
+    judge: '{"decision":"escalate","findings":"   "}',
+  });
+  const badJudgeResult = await review(
+    badJudge.ctx,
+    mockConfig,
+    draftState("cascade"),
+    "draft",
+  );
+  assert.equal(badJudgeResult.outcome, "degraded");
+});
+
+test("workflowLimit clamps by critics.length even when budget.maxReviewerCalls is omitted", async () => {
+  const singleCriticConfig = {
+    ...mockConfig,
+    critics: mockConfig.critics.slice(0, 1),
+  };
+  assert.equal(workflowLimit(singleCriticConfig), 1);
+  assert.deepEqual(
+    routeOptions("high", workflowLimit(singleCriticConfig)).workflows,
+    ["single", "cascade"],
+  );
+  assert.deepEqual(
+    routeOptions("max", workflowLimit(singleCriticConfig)).workflows,
+    ["single"],
+  );
+  const { ctx } = createMockChatContext({
+    router: '{"workflow":"critique","tier":"strong"}',
+  });
+  const routed = await choose(ctx, singleCriticConfig, routeReq("xhigh"), user);
+  assert.equal(routed.workflow, "single");
+  assert.equal(routed.reviewerLimit, 1);
 });

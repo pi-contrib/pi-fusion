@@ -1,28 +1,26 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
   AgentBeforeSettleEvent,
+  AgentSettledEvent,
   ExtensionContext,
   ModelRouteReason,
   ModelRouteRequest,
   SessionEntry,
+  SessionTreeEvent,
 } from "@earendil-works/pi-coding-agent";
 import { type Config, choose, type State } from "./fusion.ts";
 import { observedTaskCost } from "./index.ts";
 import {
   exampleCatalog,
+  exampleConfig,
   fusionModelRef,
   mountExtension,
   readWidgetLine,
   routeRequest,
   userMessage,
 } from "./test-helpers.ts";
-
-process.env.PI_FUSION_CONFIG = resolve("examples/fusion.json");
 
 test("virtual route persists through tool continuations and retry; direct uses default; branch revision switches author", async () => {
   const ext = mountExtension();
@@ -207,23 +205,15 @@ test("Standard runs one author across tools and retry without evidence or review
   assert.ok(statuses.some((s) => s?.includes("Completed with gpt-5.6-sol")));
 });
 
-test("soft task cost skips review without interrupting author; review timeout keeps draft", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "fusion-review-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const previous = process.env.PI_FUSION_CONFIG;
-  const cfgPath = join(dir, "fusion.json");
-  process.env.PI_FUSION_CONFIG = cfgPath;
-  t.after(() => {
-    if (previous === undefined) delete process.env.PI_FUSION_CONFIG;
-    else process.env.PI_FUSION_CONFIG = previous;
-  });
-  const settings = JSON.parse(
-    readFileSync(resolve("examples/fusion.json"), "utf8"),
-  );
-  settings.budget = { maxTaskCostUsd: 0.5, maxReviewMs: 5 };
-  writeFileSync(cfgPath, JSON.stringify(settings));
+test("soft task cost skips review without interrupting author; review timeout keeps draft", async () => {
   let executions = 0;
   const ext = mountExtension({
+    settings: {
+      fusion: {
+        ...exampleConfig,
+        budget: { maxTaskCostUsd: 0.5, maxReviewMs: 5 },
+      },
+    },
     exec: async () => {
       executions++;
       return {
@@ -269,7 +259,7 @@ test("soft task cost skips review without interrupting author; review timeout ke
   let reviewCalls = 0;
   const notices: Array<{ message: string; type?: string }> = [];
   const ctx = {
-    cwd: dir,
+    cwd: process.cwd(),
     model: fusionModelRef,
     ui: {
       setWidget() {},
@@ -453,4 +443,120 @@ test("classifier offers only meaningful choices and rejects contrary answers", a
   assert.equal(corrected.workflow, "cascade");
   assert.equal(corrected.tier, "fast");
   assert.notEqual(corrected.routeReason, "routing unavailable");
+});
+
+test("error outcome shows warning bar instead of completed; revision transitions to done; session_tree refreshes bar", async () => {
+  const ext = mountExtension();
+  const bars: Array<string | undefined> = [];
+  const ctx = {
+    cwd: process.cwd(),
+    model: fusionModelRef,
+    thinkingLevel: "high",
+    ui: {
+      setWidget: (
+        _key: string,
+        content: Parameters<typeof readWidgetLine>[0],
+      ) => {
+        bars.push(readWidgetLine(content));
+      },
+      setWorkingMessage() {},
+      notify() {},
+    },
+    sessionManager: { getBranch: () => ext.entries },
+    modelRegistry: { getAvailable: () => exampleCatalog },
+  } as unknown as ExtensionContext;
+
+  const state: State = {
+    task: 300,
+    request: "Fix bug",
+    effort: "high",
+    workflow: "cascade",
+    tier: "fast",
+    author: exampleConfig.fast,
+    phase: "draft",
+  };
+  ext.entries.push({
+    type: "custom",
+    customType: "pi.virtual-model-state",
+    data: { provider: "fusion", state },
+  } as SessionEntry);
+
+  // Run ends in error: agent_before_settle marks outcome="error" and agent_settled shows warning.
+  const errorRes = await ext.handlers.agent_before_settle?.(
+    { outcome: "error", entries: [] } as unknown as AgentBeforeSettleEvent,
+    ctx,
+  );
+  assert.equal(errorRes?.continue, false);
+  const errorPhase = errorRes?.entries?.[0];
+  assert.ok(errorPhase);
+  ext.entries.push(errorPhase as unknown as SessionEntry);
+  await ext.handlers.agent_settled?.(
+    { type: "agent_settled", aborted: false } as AgentSettledEvent,
+    ctx,
+  );
+  assert.match(bars.at(-1) ?? "", /⚠ Run failed/);
+  assert.doesNotMatch(bars.at(-1) ?? "", /✓ Completed/);
+
+  // Revision completion transitions phase to "done" so later continuations don't stay stuck in "revision".
+  ext.entries.push({
+    type: "custom",
+    customType: "fusion.phase",
+    data: {
+      task: 300,
+      phase: "revision",
+      author: exampleConfig.strong,
+      outcome: "revised",
+    },
+  } as SessionEntry);
+  const revDone = await ext.handlers.agent_before_settle?.(
+    { outcome: "completed", entries: [] } as unknown as AgentBeforeSettleEvent,
+    ctx,
+  );
+  assert.equal(revDone?.continue, false);
+  const revEntry = revDone?.entries?.[0];
+  assert.equal(revEntry?.type, "custom");
+  if (revEntry?.type === "custom")
+    assert.equal((revEntry.data as { phase: string }).phase, "done");
+
+  // Navigating branches via session_tree refreshes the Fusion bar.
+  ext.entries.length = 0;
+  bars.length = 0;
+  await ext.handlers.session_tree?.(
+    {
+      type: "session_tree",
+      newLeafId: "leaf-2",
+      oldLeafId: "leaf-1",
+    } as SessionTreeEvent,
+    ctx,
+  );
+  assert.match(bars.at(-1) ?? "", /◆ Fusion/);
+});
+
+test("observedTaskCost falls back cleanly after compaction removes original user message", () => {
+  const state: State = {
+    task: 999,
+    request: "Fix",
+    effort: "high",
+    workflow: "critique",
+    tier: "fast",
+    author: exampleConfig.fast,
+    phase: "draft",
+    routingCostUsd: 0.02,
+  };
+  const ctx = {
+    sessionManager: {
+      getBranch: () => [
+        {
+          type: "message",
+          message: { role: "assistant", usage: { cost: { total: 5.0 } } },
+        },
+        { type: "compaction", summary: "compacted" },
+        {
+          type: "message",
+          message: { role: "assistant", usage: { cost: { total: 0.25 } } },
+        },
+      ],
+    },
+  } as unknown as ExtensionContext;
+  assert.equal(observedTaskCost(ctx, state), 0.27);
 });

@@ -16,6 +16,7 @@ import type {
   ModelSelectEvent,
   SessionEntry,
   SessionStartEvent,
+  SessionTreeEvent,
   ThinkingLevelSelectEvent,
 } from "@earendil-works/pi-coding-agent";
 import extension from "./index.ts";
@@ -57,6 +58,19 @@ export const mockCatalog = [
   ...ref(id),
   api: "mock",
 }));
+
+export const exampleConfig: Config = {
+  router: { provider: "typesafe", id: "jev-latest" },
+  fast: { provider: "openai-codex", id: "gpt-5.6-luna" },
+  strong: { provider: "openai-codex", id: "gpt-5.6-sol" },
+  judge: { provider: "openai-codex", id: "gpt-5.6-sol" },
+  critics: [
+    { provider: "openai-codex", id: "gpt-5.6-sol" },
+    { provider: "openai-codex", id: "gpt-5.6-luna" },
+  ],
+  defaultAuthor: "fast",
+  timeoutMs: 15000,
+};
 
 export const exampleCatalog = ["gpt-5.6-luna", "gpt-5.6-sol"].map((id) => ({
   provider: "openai-codex",
@@ -214,6 +228,10 @@ export type MountedHandlers = {
     event: SessionStartEvent,
     ctx: ExtensionContext,
   ) => Promise<undefined> | undefined;
+  session_tree?: (
+    event: SessionTreeEvent,
+    ctx: ExtensionContext,
+  ) => Promise<undefined> | undefined;
   model_select?: (
     event: ModelSelectEvent,
     ctx: ExtensionContext,
@@ -240,12 +258,16 @@ export function mountExtension(
       opts?: ExecOptions,
     ) => Promise<ExecResult>;
     thinkingLevel?: "low" | "medium" | "high" | "xhigh";
+    settings?: Record<string, unknown>;
   } = {},
 ) {
   const entries: SessionEntry[] = [];
   const handlers: MountedHandlers = {};
   const renderers = new Map<string, MessageRenderer>();
   let definition: ExtensionVirtualModel<State> | undefined;
+  const currentSettings: Record<string, unknown> = options.settings ?? {
+    fusion: exampleConfig,
+  };
   const pi = {
     registerVirtualModel(d: ExtensionVirtualModel<State>) {
       definition = d;
@@ -260,6 +282,7 @@ export function mountExtension(
     appendEntry(customType: string, data?: unknown) {
       entries.push({ type: "custom", customType, data } as SessionEntry);
     },
+    getSettings: () => currentSettings,
     getThinkingLevel: () => options.thinkingLevel ?? "high",
     exec:
       options.exec ??
