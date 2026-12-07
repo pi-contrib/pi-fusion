@@ -104,26 +104,39 @@ export function renderStatus(
   }
 }
 
+function visibleLength(value: string): number {
+  return [...stripVTControlCharacters(value)].length;
+}
+
 function truncateAnsi(line: string, width: number): string {
   if (width <= 0 || visibleLength(line) <= width) return line;
   let visible = 0;
   let out = "";
   let i = 0;
+  let hasAnsi = false;
   const max = Math.max(1, width - 1);
   while (i < line.length && visible < max) {
     if (line[i] === "\u001b" && line[i + 1] === "[") {
-      const end = line.indexOf("m", i);
-      if (end !== -1) {
+      let end = i + 2;
+      while (end < line.length) {
+        const code = line.charCodeAt(end);
+        if (code >= 0x40 && code <= 0x7e) break;
+        end++;
+      }
+      if (end < line.length) {
         out += line.slice(i, end + 1);
+        hasAnsi = true;
         i = end + 1;
         continue;
       }
     }
-    out += line[i];
+    const cp = line.codePointAt(i) ?? 0;
+    const step = cp > 0xffff ? 2 : 1;
+    out += line.slice(i, i + step);
     visible++;
-    i++;
+    i += step;
   }
-  return `${out}\u001b[0m…`;
+  return hasAnsi ? `${out}\u001b[0m…` : `${out}…`;
 }
 
 /** Update or clear the 1-line Fusion bar right above the input editor (flush-left, no Text padding). */
@@ -172,10 +185,6 @@ export function workingLabel(
   }
 }
 
-function visibleLength(value: string): number {
-  return stripVTControlCharacters(value).length;
-}
-
 function wrapPlain(text: string, width: number): string[] {
   const limit = Math.max(12, width);
   const out: string[] = [];
@@ -199,8 +208,9 @@ function wrapPlain(text: string, width: number): string[] {
 
 function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= max) return clean;
-  return `${clean.slice(0, Math.max(1, max - 1))}…`;
+  const chars = [...clean];
+  if (chars.length <= max) return clean;
+  return `${chars.slice(0, Math.max(1, max - 1)).join("")}…`;
 }
 
 function padBg(line: string, width: number, theme: ThemeLike): string {
@@ -219,7 +229,7 @@ export function renderReviseCard(
   const padX = Math.max(0, options.outputPad ?? 1);
   const findings = Array.isArray(details.findings) ? details.findings : [];
   const failures = Array.isArray(details.failures) ? details.failures : [];
-  const author = details.author.id;
+  const author = details.authorLabel || details.author.id;
   const count = details.reviewerCount ?? findings.length;
   const title =
     details.workflow === "cascade"
@@ -231,15 +241,20 @@ export function renderReviseCard(
       const innerWidth = Math.max(20, width - padX * 2);
       const indent = " ".repeat(padX);
       const lines: string[] = [];
-      const header = `${theme.fg("customMessageLabel", theme.bold("Fusion review"))} ${theme.fg("dim", "·")} ${theme.fg("customMessageText", title)}`;
+      const clippedTitle = clip(title, Math.max(4, innerWidth - 16));
+      const header = `${theme.fg("customMessageLabel", theme.bold("Fusion review"))} ${theme.fg("dim", "·")} ${theme.fg("customMessageText", clippedTitle)}`;
       lines.push(header);
       if (!options.expanded) {
         const first = findings[0] ?? failures[0] ?? "See feedback";
         const hint = options.keyHint("app.tools.expand", "to expand");
-        const previewBudget = Math.max(20, innerWidth - 26);
+        const hintSegment = `(${hint})`;
+        const previewBudget = Math.max(
+          8,
+          innerWidth - visibleLength(hintSegment) - 1,
+        );
         const preview = clip(first, previewBudget);
         lines.push(
-          `${theme.fg("customMessageText", preview)} ${theme.fg("dim", `(${hint})`)}`,
+          `${theme.fg("customMessageText", preview)} ${theme.fg("dim", hintSegment)}`,
         );
       } else {
         for (const item of findings) {

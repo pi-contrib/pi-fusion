@@ -14,7 +14,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { evidence, untrackedEvidence } from "./evidence.ts";
+import { evidence, isSensitivePath, untrackedEvidence } from "./evidence.ts";
 import { review } from "./fusion.ts";
 import {
   createMockChatContext,
@@ -202,4 +202,106 @@ test("caps new-file count and bytes, reports Git failures and truncates diffs", 
     evidence(giant, { ...ctx, signal: controller.signal }, state),
     /cancelled/,
   );
+});
+
+test("tightened sensitive-path filter preserves normal source files and notes omitted paths", async (t) => {
+  assert.equal(isSensitivePath("src/tokenizer.ts"), false);
+  assert.equal(isSensitivePath("src/tokens.css"), false);
+  assert.equal(isSensitivePath("src/auth/token-parser.go"), false);
+  assert.equal(isSensitivePath("src/secrets/manager.ts"), false);
+  assert.equal(isSensitivePath("src/foo.keyboard.ts"), false);
+  assert.equal(isSensitivePath(".env"), true);
+  assert.equal(isSensitivePath("config/.env.prod"), true);
+  assert.equal(isSensitivePath("secrets/db.txt"), true);
+  assert.equal(isSensitivePath("credentials.json"), true);
+  assert.equal(isSensitivePath("api-key.yaml"), true);
+  assert.equal(isSensitivePath("tls.key"), true);
+  assert.equal(isSensitivePath(".ssh/config"), true);
+
+  const { cwd, pi, ctx, state } = fixture(t);
+  mkdirSync(join(cwd, "src"));
+  writeFileSync(join(cwd, "src", "tokenizer.ts"), "export const a = 1;\n");
+  writeFileSync(join(cwd, "credentials.json"), '{"key":"old"}\n');
+  execFileSync("git", ["add", "."], { cwd });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "init",
+    ],
+    { cwd },
+  );
+  writeFileSync(join(cwd, "src", "tokenizer.ts"), "export const a = 2;\n");
+  writeFileSync(join(cwd, "credentials.json"), '{"key":"SECRET-CRED"}\n');
+  const proof = await evidence(pi, ctx, state);
+  assert.match(proof, /tokenizer\.ts/);
+  assert.match(proof, /\+export const a = 2;/);
+  assert.doesNotMatch(proof, /SECRET-CRED/);
+  assert.match(
+    proof,
+    /1 sensitive path\(s\) omitted from Git status and diffs/,
+  );
+});
+
+test("evidence caps individual tool outputs, summarizes tool calls, and handles post-compaction history", async (t) => {
+  const { pi, ctx, state } = fixture(t);
+  const compactedCtx = {
+    ...ctx,
+    sessionManager: {
+      getBranch: () => [
+        {
+          type: "message",
+          message: { role: "assistant", content: "OLD PRE-COMPACTION TEXT" },
+        },
+        { type: "compaction", summary: "older history" },
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: "Checking parser" },
+              {
+                type: "toolCall",
+                id: "tc1",
+                name: "edit",
+                arguments: { path: "src/parser.ts" },
+              },
+              {
+                type: "toolCall",
+                id: "tc2",
+                name: "read",
+                arguments: { path: ".env.local" },
+              },
+            ],
+          },
+        },
+        {
+          type: "message",
+          message: {
+            role: "toolResult",
+            toolName: "bash",
+            isError: false,
+            content: [{ type: "text", text: "X".repeat(6000) }],
+          },
+        },
+        {
+          type: "message",
+          message: { role: "assistant", content: "Final summary preserved" },
+        },
+      ],
+    },
+  } as unknown as ExtensionContext;
+  const proof = await evidence(pi, compactedCtx, state);
+  assert.doesNotMatch(proof, /OLD PRE-COMPACTION TEXT/);
+  assert.match(proof, /earlier messages were compacted/);
+  assert.match(proof, /\[toolCall edit: src\/parser\.ts\]/);
+  assert.match(proof, /\[toolCall read: \[sensitive path\]\]/);
+  assert.doesNotMatch(proof, /\.env\.local/);
+  assert.match(proof, /\[truncated 2000 characters\]/);
+  assert.match(proof, /Final summary preserved/);
 });

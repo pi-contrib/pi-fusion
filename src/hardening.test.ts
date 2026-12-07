@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import type {
   AgentBeforeSettleEvent,
@@ -14,7 +14,7 @@ import type {
   SessionStartEvent,
   ThinkingLevelSelectEvent,
 } from "@earendil-works/pi-coding-agent";
-import { configErrors, loadConfig } from "./config.ts";
+import { configErrors, loadSettingsConfig } from "./config.ts";
 import { evidence } from "./evidence.ts";
 import {
   choose,
@@ -37,7 +37,7 @@ import {
   userMessage,
 } from "./test-helpers.ts";
 
-test("config validation reports every problem with field paths and rejects unknown fields", (t) => {
+test("config validation reports every problem with field paths and rejects unknown fields", () => {
   const errors = configErrors({
     router: { provider: "fusion", id: "auto", extra: 1 },
     fast: { provider: "mock" },
@@ -64,21 +64,30 @@ test("config validation reports every problem with field paths and rejects unkno
     "budget.maxReviewerCalls",
   ])
     assert.ok(joined.includes(field), `expected error containing ${field}`);
-  assert.deepEqual(
-    configErrors({ $schema: "https://example.org/schema.json", ...mockConfig }),
-    [],
+  assert.deepEqual(configErrors(mockConfig), []);
+  assert.throws(() => loadSettingsConfig({}), /Missing "fusion" configuration/);
+  assert.throws(
+    () => loadSettingsConfig({ fusion: { bad: true } }),
+    /Invalid "fusion" configuration/,
   );
-  const root = mkdtempSync(join(tmpdir(), "fusion-bad-json-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const broken = join(root, "broken.json");
-  writeFileSync(broken, "{not json");
-  assert.throws(() => loadConfig(broken), /Cannot read fusion configuration/);
 });
 
-test("parseJson accepts markdown-fenced JSON objects from chat models", () => {
+test("parseJson accepts markdown-fenced JSON objects and prose-wrapped JSON from chat models", () => {
   assert.deepEqual(
     parseJson('```json\n{"workflow":"single","tier":"fast"}\n```'),
     { workflow: "single", tier: "fast" },
+  );
+  assert.deepEqual(
+    parseJson(
+      'Here is my decision:\n```json\n{"decision":"accept","findings":""}\n```\nHope this helps.',
+    ),
+    { decision: "accept", findings: "" },
+  );
+  assert.deepEqual(
+    parseJson(
+      'Result: {"findings":"brace } inside string is fine"} trailing text',
+    ),
+    { findings: "brace } inside string is fine" },
   );
   assert.throws(() => parseJson("[1, 2, 3]"), /Invalid JSON/);
 });
@@ -154,13 +163,7 @@ test("routing and review failures warn the user and log underlying errors outsid
   assert.match(String(logged[1]?.[0]), /judge review failed/);
 });
 
-test("session_start and model_select validate configured models, clear status on exit, and warn on incompatible thinking level", async (t) => {
-  const previous = process.env.PI_FUSION_CONFIG;
-  process.env.PI_FUSION_CONFIG = resolve("examples/fusion.json");
-  t.after(() => {
-    if (previous === undefined) delete process.env.PI_FUSION_CONFIG;
-    else process.env.PI_FUSION_CONFIG = previous;
-  });
+test("session_start and model_select validate configured models, clear status on exit, and warn on incompatible thinking level", async () => {
   const ext = mountExtension();
   const notices: Array<{ message: string; type?: string }> = [];
   const bars: Array<string | undefined> = [];
@@ -200,7 +203,7 @@ test("session_start and model_select validate configured models, clear status on
   assert.equal(notices.at(-1)?.type, "warning");
   assert.match(
     notices.at(-1)?.message ?? "",
-    /Fusion config .*fusion\.json references unavailable models.*typesafe\/jev-latest.*openai-codex\/gpt-5\.6-sol/,
+    /Fusion config references unavailable models.*typesafe\/jev-latest.*openai-codex\/gpt-5\.6-sol/,
   );
   assert.match(bars.at(-1) ?? "", /◆ Fusion/);
 
@@ -229,13 +232,7 @@ test("session_start and model_select validate configured models, clear status on
   assert.equal(workingMessages.at(-1), undefined);
 });
 
-test("visible review UX registers custom card renderer, deduplicates toasts, updates spinner, and settles post-revision bar", async (t) => {
-  const previous = process.env.PI_FUSION_CONFIG;
-  process.env.PI_FUSION_CONFIG = resolve("examples/fusion.json");
-  t.after(() => {
-    if (previous === undefined) delete process.env.PI_FUSION_CONFIG;
-    else process.env.PI_FUSION_CONFIG = previous;
-  });
+test("visible review UX registers custom card renderer, deduplicates toasts, updates spinner, discloses per reviewer model, and settles post-revision bar", async () => {
   const ext = mountExtension();
   assert.ok(ext.renderers.has("fusion.revise"));
   const state: State = {
@@ -325,6 +322,53 @@ test("visible review UX registers custom card renderer, deduplicates toasts, upd
   );
   assert.equal(workingMessages.at(-1), undefined);
   assert.equal(bars.at(-1), "✓ Revised with gpt-5.6-sol after review");
+
+  // Running a Critique review later discloses newly-used critic models (gpt-5.6-luna) without re-disclosing gpt-5.6-sol.
+  const critiqueState: State = {
+    task: 20,
+    request: "Audit auth",
+    effort: "high",
+    workflow: "critique",
+    tier: "fast",
+    author: { provider: "openai-codex", id: "gpt-5.6-luna" },
+    phase: "draft",
+  };
+  ext.entries.push(
+    {
+      type: "message",
+      message: userMessage("Audit auth", 20),
+    } as SessionEntry,
+    {
+      type: "custom",
+      customType: "pi.virtual-model-state",
+      data: { provider: "fusion", state: critiqueState },
+    } as SessionEntry,
+  );
+  const critiqueCtx = {
+    ...ctx,
+    modelRegistry: {
+      getAvailable: () => exampleCatalog,
+      streamSimple: () => ({
+        result: async () => ({
+          stopReason: "stop",
+          role: "assistant",
+          content: [
+            { type: "text", text: '{"decision":"accept","findings":""}' },
+          ],
+        }),
+      }),
+    },
+  } as unknown as ExtensionContext;
+  await ext.handlers.agent_before_settle?.(
+    { outcome: "completed", entries: [] } as unknown as AgentBeforeSettleEvent,
+    critiqueCtx,
+  );
+  const disclosureNotices = notices.filter((n) =>
+    n.message.startsWith("Review will share"),
+  );
+  assert.equal(disclosureNotices.length, 2);
+  assert.match(disclosureNotices[1]?.message ?? "", /gpt-5\.6-luna/);
+  assert.doesNotMatch(disclosureNotices[1]?.message ?? "", /gpt-5\.6-sol/);
 });
 
 test("image attachments and revision message helper format cleanly", () => {

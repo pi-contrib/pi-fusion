@@ -55,9 +55,10 @@ export function routeOptions(
 }
 
 export function workflowLimit(config: Config): number {
-  return config.budget?.maxReviewerCalls === undefined
-    ? Infinity
-    : Math.min(config.critics.length, config.budget.maxReviewerCalls);
+  return Math.min(
+    config.critics.length,
+    config.budget?.maxReviewerCalls ?? Infinity,
+  );
 }
 
 export function validateRoute(
@@ -151,7 +152,7 @@ async function classify(o: ClassifyOptions): Promise<Route> {
   const result = await ctx.modelRegistry.classify(model, payload, {
     signal: o.signal,
   });
-  o.recordCost(result.usage?.cost.total ?? 0);
+  o.recordCost(result.usage?.cost?.total ?? 0);
   if (result.stopReason !== "stop")
     throw new Error(result.errorMessage ?? "Classifier failed");
   const route = validateRoute(
@@ -200,9 +201,8 @@ export async function choose(
 ): Promise<State> {
   const original = describeTask(task);
   const effort = fusionEffort(request.thinkingLevel);
-  const reviewerCap = config.budget?.maxReviewerCalls ?? Infinity;
-  const reviewerLimit = Math.min(config.critics.length, reviewerCap);
-  const allowed = routeOptions(effort, workflowLimit(config));
+  const reviewerLimit = workflowLimit(config);
+  const allowed = routeOptions(effort, reviewerLimit);
   let routingCostUsd = 0;
   const recordCost = (cost: number) => {
     if (Number.isFinite(cost) && cost > 0) routingCostUsd += cost;

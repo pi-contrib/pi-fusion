@@ -2,6 +2,13 @@ import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Ref } from "./types.ts";
 
+export class FusionTimeoutError extends Error {
+  constructor(message = "Fusion model timeout") {
+    super(message);
+    this.name = "FusionTimeoutError";
+  }
+}
+
 export function text(message: Message): string {
   const content = message.content;
   return typeof content === "string"
@@ -32,15 +39,58 @@ export function physical(ctx: ExtensionContext, ref: Ref): Model<Api> {
   return model;
 }
 
+function tryParseObject(
+  candidate: string,
+): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      return parsed as Record<string, unknown>;
+  } catch {
+    // Fall through to alternative extraction strategies.
+  }
+  return undefined;
+}
+
+/** Extract the first balanced JSON object from surrounding prose, respecting string literals. */
+function extractJsonObject(input: string): string | undefined {
+  const start = input.indexOf("{");
+  if (start < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < input.length; i++) {
+    const ch = input[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return input.slice(start, i + 1);
+    }
+  }
+  return undefined;
+}
+
 export function parseJson(output: string): Record<string, unknown> {
   const trimmed = output.trim();
-  const unwrapped = trimmed.startsWith("```")
-    ? trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
-    : trimmed;
-  const parsed: unknown = JSON.parse(unwrapped.trim());
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw new Error("Invalid JSON response");
-  return parsed as Record<string, unknown>;
+  const direct = tryParseObject(trimmed);
+  if (direct) return direct;
+  for (const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const fenced = tryParseObject((match[1] ?? "").trim());
+    if (fenced) return fenced;
+  }
+  const extracted = extractJsonObject(trimmed);
+  if (extracted) {
+    const parsed = tryParseObject(extracted);
+    if (parsed) return parsed;
+  }
+  throw new Error("Invalid JSON response");
 }
 
 /** Log underlying error details to stderr outside interactive TUI mode (where raw stderr corrupts rendering). */
@@ -57,18 +107,24 @@ export function timeoutSignal(
   parent: AbortSignal | undefined,
   ms: number,
 ): { signal: AbortSignal; dispose: () => void } {
-  const timer = AbortSignal.timeout(ms);
   const controller = new AbortController();
-  const abort = () =>
-    controller.abort(
-      parent?.aborted ? parent.reason : new Error("Fusion model timeout"),
-    );
-  parent?.addEventListener("abort", abort, { once: true });
-  timer.addEventListener("abort", abort, { once: true });
-  if (parent?.aborted) abort();
+  const abort = (reason: unknown) => {
+    if (!controller.signal.aborted) controller.abort(reason);
+  };
+  if (parent?.aborted) {
+    abort(parent.reason);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  const onParentAbort = () => abort(parent?.reason);
+  parent?.addEventListener("abort", onParentAbort, { once: true });
+  const timer = setTimeout(() => abort(new FusionTimeoutError()), ms);
+  timer.unref?.();
   return {
     signal: controller.signal,
-    dispose: () => parent?.removeEventListener("abort", abort),
+    dispose: () => {
+      clearTimeout(timer);
+      parent?.removeEventListener("abort", onParentAbort);
+    },
   };
 }
 
@@ -107,7 +163,7 @@ export async function chat(
       { signal },
     )
     .result();
-  recordCost?.(result.usage?.cost.total ?? 0);
+  recordCost?.(result.usage?.cost?.total ?? 0);
   if (result.stopReason !== "stop")
     throw new Error(
       result.errorMessage ?? `Model stopped: ${result.stopReason}`,
