@@ -68,14 +68,15 @@ export function validateRoute(
   if (!value || typeof value !== "object") throw new Error("Invalid route");
   const v = value as Record<string, unknown>;
   const { workflows, tiers } = routeOptions(effort, reviewerLimit);
+  // Cascade always starts fast (the judge escalates to strong), so a stray
+  // tier from the router is corrected rather than discarding the route.
+  const tier = v.workflow === "cascade" ? "fast" : v.tier;
   if (
     !workflows.includes(v.workflow as Workflow) ||
-    !tiers.includes(v.tier as Tier)
+    !tiers.includes(tier as Tier)
   )
     throw new Error("Route not allowed at this effort");
-  if (v.workflow === "cascade" && v.tier !== "fast")
-    throw new Error("Cascade must start fast");
-  return { workflow: v.workflow as Workflow, tier: v.tier as Tier };
+  return { workflow: v.workflow as Workflow, tier: tier as Tier };
 }
 
 type ClassifyOptions = {
