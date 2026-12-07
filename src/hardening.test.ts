@@ -90,6 +90,12 @@ test("parseJson accepts markdown-fenced JSON objects and prose-wrapped JSON from
     { findings: "brace } inside string is fine" },
   );
   assert.throws(() => parseJson("[1, 2, 3]"), /Invalid JSON/);
+  assert.deepEqual(
+    parseJson(
+      'I checked the {config} handling. {"decision":"revise","findings":"x"}',
+    ),
+    { decision: "revise", findings: "x" },
+  );
 });
 
 test("opencode router uses Pi classifier registry or chat fallback without direct fetch", async (t) => {

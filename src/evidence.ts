@@ -135,6 +135,45 @@ const ALWAYS_SENSITIVE_SEGMENT =
 const SENSITIVE_DATA_KEYWORD =
   /(?:secret|credential|private[-_.]?key|api[-_.]?key|token)/i;
 
+/**
+ * Source-file stems that name secret stores (`secrets.py`, `credentials.tf`,
+ * `apiKey.js`). Narrower than SENSITIVE_DATA_KEYWORD so code *about* tokens
+ * (`tokenizer.ts`, `token.ts`) is still reviewable.
+ */
+const SENSITIVE_SOURCE_STEM =
+  /(?:^|[-_.])(?:secrets?|credentials?|creds|private[-_.]?keys?|api[-_.]?keys?|access[-_.]?keys?)(?:$|[-_.])|^(?:secrets?|credentials?|apiKeys?|privateKeys?|accessKeys?)$/i;
+
+/** Redact likely credentials from tool-call arguments shown to reviewers. */
+export function redactSecrets(value: string): string {
+  return (
+    value
+      // URL userinfo: https://user:pass@host
+      .replace(/\b([a-z][\w+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[redacted]@")
+      // URL query strings often carry keys/tokens.
+      .replace(/(\b[a-z][\w+.-]*:\/\/[^\s?#'"]*)\?[^\s#'"]*/gi, "$1?[redacted]")
+      // Authorization headers and bearer/basic credentials.
+      .replace(
+        /(authorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?[^\s'"]+/gi,
+        "$1[redacted]",
+      )
+      .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
+      // NAME=value / --name value / --name=value for secret-ish names.
+      .replace(
+        /(\b[\w.-]*(?:secret|token|passw(?:or)?d|pwd|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth(?!or))[\w.-]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s'"]+)/gi,
+        "$1[redacted]",
+      )
+      .replace(
+        /(--?[\w-]*(?:secret|token|passw(?:or)?d|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth(?!or))[\w-]*\s+)("[^"]*"|'[^']*'|[^\s'"-][^\s'"]*)/gi,
+        "$1[redacted]",
+      )
+      // Well-known token formats.
+      .replace(
+        /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
+        "[redacted]",
+      )
+  );
+}
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional check for binary/control bytes
 const BINARY_CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
 
@@ -149,7 +188,8 @@ export function isSensitivePath(path: string): boolean {
   if (parts.some((part) => ALWAYS_SENSITIVE_SEGMENT.test(part))) return true;
   const file = basename(path);
   const ext = extname(file).toLowerCase();
-  if (SOURCE_EXTENSIONS.has(ext)) return false;
+  if (SOURCE_EXTENSIONS.has(ext))
+    return SENSITIVE_SOURCE_STEM.test(file.slice(0, -ext.length));
   return parts.some((part) => SENSITIVE_DATA_KEYWORD.test(part));
 }
 
@@ -330,7 +370,7 @@ function summarizeToolCall(call: ToolCall): string {
       if ((key === "path" || key === "file_path") && isSensitivePath(val)) {
         detail = "[sensitive path]";
       } else {
-        const compact = val.replace(/\s+/g, " ").trim();
+        const compact = redactSecrets(val.replace(/\s+/g, " ").trim());
         detail = compact.length > 120 ? `${compact.slice(0, 119)}…` : compact;
       }
       break;
@@ -377,14 +417,14 @@ function sliceTaskEntries(
         FUSION_PROVIDER &&
       (e.data as { state?: { task?: number } })?.state?.task === task,
   );
-  const lastUserIdx = branch.findLastIndex(
-    (e) => e.type === "message" && e.message.role === "user",
-  );
-  const fallbackStart = Math.max(lastCompaction, lastRoute, lastUserIdx);
+  // Do not fall back to the latest user message: a steering or queued message
+  // sent mid-task would cut off the earlier part of this task's draft.
+  const fallbackStart = Math.max(lastCompaction, lastRoute);
   return {
     entries:
       fallbackStart >= 0 ? branch.slice(fallbackStart + 1) : branch.slice(-20),
-    compacted: lastCompaction >= 0,
+    // Only note compaction when it actually removed part of this task.
+    compacted: lastCompaction > lastRoute,
   };
 }
 

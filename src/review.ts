@@ -20,6 +20,16 @@ function isEmptyFinding(value: string): boolean {
   );
 }
 
+/** Models often send `null`, `""` or `[]` for "nothing to report". */
+function hasNoFindings(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && isEmptyFinding(value)) ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
 export function advance(
   state: State,
   config: Config,
@@ -136,7 +146,7 @@ export async function review(
       const findings = answer.findings;
       if (
         (decision === "accept" &&
-          (findings === undefined || typeof findings === "string")) ||
+          (hasNoFindings(findings) || typeof findings === "string")) ||
         (decision === "escalate" &&
           typeof findings === "string" &&
           findings.trim().length > 0)
@@ -181,9 +191,15 @@ export async function review(
           )
             throw new Error("invalid critic decision");
           if (decision === "accept") {
-            if (findings !== undefined && typeof findings !== "string")
+            if (hasNoFindings(findings))
+              return { accepted: `${ref.provider}/${ref.id}: no issues found` };
+            if (typeof findings !== "string")
               throw new Error("invalid findings");
-            return { accepted: `${ref.provider}/${ref.id}: no issues found` };
+            // Respect the accept decision but keep advisory notes so they
+            // reach the author if another critic triggers a revision.
+            return {
+              accepted: `${ref.provider}/${ref.id}: accepted with notes: ${findings.trim()}`,
+            };
           }
           if (typeof findings !== "string") throw new Error("invalid findings");
           if (decision === "revise") {

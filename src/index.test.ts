@@ -489,6 +489,9 @@ test("error outcome shows warning bar instead of completed; revision transitions
   assert.equal(errorRes?.continue, false);
   const errorPhase = errorRes?.entries?.[0];
   assert.ok(errorPhase);
+  // The phase stays "draft" so a retry that completes is still reviewed.
+  if (errorPhase?.type === "custom")
+    assert.equal((errorPhase.data as { phase: string }).phase, "draft");
   ext.entries.push(errorPhase as unknown as SessionEntry);
   await ext.handlers.agent_settled?.(
     { type: "agent_settled", aborted: false } as AgentSettledEvent,
@@ -517,6 +520,14 @@ test("error outcome shows warning bar instead of completed; revision transitions
   assert.equal(revEntry?.type, "custom");
   if (revEntry?.type === "custom")
     assert.equal((revEntry.data as { phase: string }).phase, "done");
+  ext.entries.push(revEntry as unknown as SessionEntry);
+
+  // A later failing run does not overwrite the finished task's result.
+  const lateError = await ext.handlers.agent_before_settle?.(
+    { outcome: "error", entries: [] } as unknown as AgentBeforeSettleEvent,
+    ctx,
+  );
+  assert.equal(lateError, undefined);
 
   // Navigating branches via session_tree refreshes the Fusion bar.
   ext.entries.length = 0;

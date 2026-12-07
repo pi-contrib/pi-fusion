@@ -14,7 +14,12 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { evidence, isSensitivePath, untrackedEvidence } from "./evidence.ts";
+import {
+  evidence,
+  isSensitivePath,
+  redactSecrets,
+  untrackedEvidence,
+} from "./evidence.ts";
 import { review } from "./fusion.ts";
 import {
   createMockChatContext,
@@ -217,6 +222,14 @@ test("tightened sensitive-path filter preserves normal source files and notes om
   assert.equal(isSensitivePath("api-key.yaml"), true);
   assert.equal(isSensitivePath("tls.key"), true);
   assert.equal(isSensitivePath(".ssh/config"), true);
+  // Source files named after secret stores stay hidden despite the extension.
+  assert.equal(isSensitivePath("config/secrets.py"), true);
+  assert.equal(isSensitivePath("terraform/secrets.tf"), true);
+  assert.equal(isSensitivePath("src/apiKey.js"), true);
+  assert.equal(isSensitivePath("src/api_key.ts"), true);
+  assert.equal(isSensitivePath("deploy/prod-credentials.hcl"), true);
+  assert.equal(isSensitivePath("src/secretary.ts"), false);
+  assert.equal(isSensitivePath("src/auth/token.ts"), false);
 
   const { cwd, pi, ctx, state } = fixture(t);
   mkdirSync(join(cwd, "src"));
@@ -304,4 +317,66 @@ test("evidence caps individual tool outputs, summarizes tool calls, and handles 
   assert.doesNotMatch(proof, /\.env\.local/);
   assert.match(proof, /\[truncated 2000 characters\]/);
   assert.match(proof, /Final summary preserved/);
+});
+
+test("evidence fallback keeps the whole task across steering messages and ignores pre-task compaction", async (t) => {
+  const { pi, ctx, state } = fixture(t);
+  const steeredCtx = {
+    ...ctx,
+    sessionManager: {
+      getBranch: () => [
+        { type: "compaction", summary: "older history" },
+        {
+          type: "custom",
+          customType: "pi.virtual-model-state",
+          data: { provider: "fusion", state: { task: state.task } },
+        },
+        {
+          type: "message",
+          message: { role: "assistant", content: "EARLY DRAFT WORK" },
+        },
+        {
+          type: "message",
+          message: { role: "user", content: "also handle CRLF", timestamp: -1 },
+        },
+        {
+          type: "message",
+          message: { role: "assistant", content: "LATE DRAFT WORK" },
+        },
+      ],
+    },
+  } as unknown as ExtensionContext;
+  const proof = await evidence(pi, steeredCtx, state);
+  assert.match(proof, /EARLY DRAFT WORK/);
+  assert.match(proof, /LATE DRAFT WORK/);
+  assert.doesNotMatch(proof, /earlier messages were compacted/);
+});
+
+test("tool-call arguments shown to reviewers have credentials redacted", () => {
+  const cases: Array<[string, RegExp]> = [
+    [
+      'curl -H "Authorization: Bearer ghp_abcdefghijklmnopqrstuv123456" https://api.github.com/user',
+      /ghp_|Bearer ghp/,
+    ],
+    ["export OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234", /sk-proj/],
+    [
+      "curl 'https://api.x.com/v1?key=AIzaSyAbcdefghijklmnopqrstuvwxyz12345'",
+      /AIza|key=/,
+    ],
+    ["git clone https://bob:hunter2@github.com/x/y.git", /hunter2/],
+    ["mysql -u root --password hunter2 db", /hunter2/],
+    ["DB_PASSWORD='p@ss w' node app.js", /p@ss/],
+    ["echo AKIAABCDEFGHIJKLMNOP", /AKIA/],
+  ];
+  for (const [input, secret] of cases) {
+    const out = redactSecrets(input);
+    assert.doesNotMatch(out, secret, out);
+    assert.match(out, /\[redacted\]/);
+  }
+  for (const benign of [
+    "npm test -- --grep parser",
+    "rg -n tokenizer src",
+    'git commit --author "Ada <ada@example.org>" -m fix',
+  ])
+    assert.equal(redactSecrets(benign), benign);
 });
