@@ -53,9 +53,8 @@ function tryParseObject(
 }
 
 /** Extract the first balanced JSON object from surrounding prose, respecting string literals. */
-function extractJsonObject(input: string): string | undefined {
-  const start = input.indexOf("{");
-  if (start < 0) return undefined;
+/** Balanced `{...}` span starting at `start`, or undefined if unbalanced. */
+function balancedObjectAt(input: string, start: number): string | undefined {
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -85,9 +84,15 @@ export function parseJson(output: string): Record<string, unknown> {
     const fenced = tryParseObject((match[1] ?? "").trim());
     if (fenced) return fenced;
   }
-  const extracted = extractJsonObject(trimmed);
-  if (extracted) {
-    const parsed = tryParseObject(extracted);
+  // Try each `{` so prose like "I checked the {config} handling" before the
+  // real JSON object does not stop the search.
+  for (
+    let start = trimmed.indexOf("{");
+    start >= 0;
+    start = trimmed.indexOf("{", start + 1)
+  ) {
+    const candidate = balancedObjectAt(trimmed, start);
+    const parsed = candidate ? tryParseObject(candidate) : undefined;
     if (parsed) return parsed;
   }
   throw new Error("Invalid JSON response");

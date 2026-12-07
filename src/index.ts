@@ -249,9 +249,14 @@ export default function (pi: ExtensionAPI) {
     const state = branchState(ctx);
     if (!state) return;
     if (event.outcome === "error") {
+      // A finished task keeps its result; a later direct or continuation run
+      // that fails must not overwrite it.
+      if (state.phase === "done") return;
+      // Keep the phase so a retry or continuation that completes is still
+      // reviewed (draft) or settled (revision); only record the failure.
       const data: PhaseUpdate = {
         task: state.task,
-        phase: "done",
+        phase: state.phase,
         author: state.author,
         outcome: "error",
         note: "Run failed",

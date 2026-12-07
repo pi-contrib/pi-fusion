@@ -288,6 +288,36 @@ test("Cascade accepts without revision", async () => {
   assert.match(calls[0]?.prompt ?? "", /Fix the bug[\s\S]*draft and diff/);
 });
 
+test("reviewers accepting with null or empty findings pass; critic notes on accept are kept", async () => {
+  for (const findings of ["null", "[]", '"none"']) {
+    const { ctx } = createMockChatContext({
+      judge: `{"decision":"accept","findings":${findings}}`,
+      c1: `{"decision":"accept","findings":${findings}}`,
+      c2: `{"decision":"accept","findings":${findings}}`,
+    });
+    const judged = await review(ctx, mockConfig, draftState("cascade"), "d");
+    assert.equal(judged.outcome, "accepted", findings);
+    const critiqued = await review(
+      ctx,
+      mockConfig,
+      draftState("critique"),
+      "d",
+    );
+    assert.equal(critiqued.outcome, "accepted", findings);
+  }
+  const { ctx } = createMockChatContext({
+    c1: '{"decision":"accept","findings":"minor: rename helper"}',
+    c2: '{"decision":"revise","findings":"missing null check"}',
+  });
+  const next = await review(ctx, mockConfig, draftState("critique"), "d");
+  assert.equal(next.phase, "revision");
+  assert.match(next.feedback ?? "", /missing null check/);
+  assert.match(
+    next.feedback ?? "",
+    /accepted with notes: minor: rename helper/,
+  );
+});
+
 test("Cascade escalates once to strong; revision cannot be reviewed again", async () => {
   const { ctx } = createMockChatContext({
     judge: '{"decision":"escalate","findings":"missing test"}',
