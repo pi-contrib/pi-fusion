@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/pi-contrib/pi-fusion/compare/v0.2.3...v0.3.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* Fusion configuration is now read exclusively from the "fusion" key in Pi's settings.json (~/.pi/agent/settings.json and trusted .pi/settings.json). Standalone fusion.json files and PI_FUSION_CONFIG are no longer read.
+
+### Features
+
+* move config to Pi settings.json and fix review, evidence, and lifecycle bugs ([1fc426c](https://github.com/pi-contrib/pi-fusion/commit/1fc426c95829eb2509b7b41de3a6c158da46d05c))
+
+
+### Bug Fixes
+
+* close reviewer secret leaks and harden review lifecycle ([0d060d8](https://github.com/pi-contrib/pi-fusion/commit/0d060d8311272e40642e38dca3c37a9df23c452f))
+* **router:** correct cascade tier to fast instead of discarding the route ([322ba2a](https://github.com/pi-contrib/pi-fusion/commit/322ba2a4e995e4263c47e86ea3c7ff66a9804ca5))
+
 ## [0.2.3](https://github.com/pi-contrib/pi-fusion/compare/v0.2.2...v0.2.3) (2026-11-28)
 
 
